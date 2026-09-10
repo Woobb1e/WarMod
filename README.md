@@ -219,11 +219,4 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 
 ---
 
-## Changes
-
-| Version | Notes |
-| :--- | :--- |
-| `1.6.2` | Halftime class menu fix, `wm_half_delay` cvar, command docs, deleted `wm_bot_status` |
-| `1.6.1` | Fixed score restore at halftime, menu config save fix |
-| `1.6.0` | Halftime cooldown restart, `!wm` alias, ready panel on `!info` only |
 
