@@ -274,7 +274,6 @@ public OnPluginStart()
 
 	RegAdminCmd("wm_bot_ready", Command_BotReady, ADMFLAG_CUSTOM1, "Force all bots into ready-up state");
 	RegAdminCmd("wm_bot_respawn", Command_BotRespawn, ADMFLAG_CUSTOM1, "Respawn dead bots outside of warmup/halftime class selection");
-	RegAdminCmd("wm_bot_status", Command_BotStatus, ADMFLAG_CUSTOM1, "Show bot alive/dead/ready status");
 
 	RegAdminCmd("pwd", ChangePassword, ADMFLAG_PASSWORD, "Set or display the sv_password console variable");
 	RegAdminCmd("pw", ChangePassword, ADMFLAG_PASSWORD, "Set or display the sv_password console variable");
@@ -4614,38 +4613,6 @@ public Action:Command_BotRespawn(client, args)
 		count++;
 	}
 	ReplyToCommand(client, "[WM] %d bot(s) respawned.", count);
-	return Plugin_Handled;
-}
-
-/* Command_BotStatus */
-
-public Action:Command_BotStatus(client, args)
-{
-	new total = 0;
-	for (new i = 1; i <= MaxClients; i++)
-	{
-		if (!IsClientInGame(i) || !IsFakeClient(i)) continue;
-		total++;
-
-		new team = GetClientTeam(i);
-		decl String:team_name[16];
-		if (team == 2) team_name = "T";
-		else if (team == 3) team_name = "CT";
-		else team_name = "Spec";
-
-		decl String:state[48];
-		if (g_bWaitingForClass[i])
-		{
-			Format(state, sizeof(state), "WAITING-CLASS");
-		}
-		else
-		{
-			Format(state, sizeof(state), "%s / %s", IsPlayerAlive(i) ? "Alive" : "Dead", g_player_list[i] == PLAYER_READY ? "Ready" : "NotReady");
-		}
-
-		ReplyToCommand(client, "[WM] Bot %N: team=%s state=%s", i, team_name, state);
-	}
-	ReplyToCommand(client, "[WM] %d bot(s) total.", total);
 	return Plugin_Handled;
 }
 
