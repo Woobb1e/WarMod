@@ -227,4 +227,3 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `1.6.1` | Fixed score restore at halftime, menu config save fix |
 | `1.6.0` | Halftime cooldown restart, `!wm` alias, ready panel on `!info` only |
 
---
