@@ -43,7 +43,7 @@
 #define CLUTCH_WON         3
 #define CLUTCH_NUM         4
 
-#define WM_VERSION "1.3.3"
+#define WM_VERSION "1.6.1"
 #define WM_DESCRIPTION "An automative service for CS:S V34 competitive matches, developed by GameTech, modified by Woobie & Kam"
 
 
@@ -89,6 +89,73 @@ forward OnResetHalf();
  * @noreturn
  *********************************************************/
 forward OnResetMatch();
+
+/*********************************************************
+ *  called whenever the server (re)enters warmup:
+ *  !cm (!cancelmatch), !fe (!forceend), !nl (!cancelhalf)
+ *  or automatically after a match ends
+ *
+ * @noreturn
+ *********************************************************/
+forward Warmod_OnWarmup();
+
+/*********************************************************
+ *  enable or disable the ready-up system from another plugin
+ *  provided by the warmod core plugin
+ *
+ * @param enable
+		
+true = turn the ready system on
+ * @noreturn
+ *********************************************************/
+native bool Warmod_SetReadySystem(bool enable);
+
+
+/*********************************************************
+ *  launch warmup: enable the ready system and show the ready panel
+ *  provided by the warmod core plugin
+ *  used by the menu plugin when "Start Listen" is clicked
+ *
+ * @noreturn
+ *********************************************************/
+native void Warmod_LaunchWarmup();
+
+
+/*********************************************************
+ *  apply the full warmup configuration (execs ruleset_warmup.cfg)
+ *  and reset match state. Provided by the warmod core plugin.
+ *  Used by the menu plugin on "Start Listen".
+ *
+ * @noreturn
+ *********************************************************/
+native void Warmod_ApplyWarmupSettings();
+
+/*********************************************************
+ *  auto-start second half after 10 seconds at halftime
+ *  (skips the ready system). Provided by the warmod core plugin.
+ *
+ * @noreturn
+ *********************************************************/
+native void Warmod_HalfAutoStart();
+
+/*********************************************************
+ *  start the Live-on-3 countdown from another plugin
+ *  (e.g. the leaver/AFK manager re-arming auto-live after
+ *  kicking a player who never picked a character).
+ *  Same path as the admin !lo3 command.
+ *
+ * @noreturn
+ *********************************************************/
+native void Warmod_ForceLive();
+
+
+/*********************************************************
+ *  cancel the halftime auto-live timer (for the leaver/AFK
+ *  manager when a player hasn't picked a character yet).
+ *
+ * @return      1 if a timer was cancelled, 0 otherwise
+ *********************************************************/
+native int Warmod_CancelHalfAutoLive();
 
 
 /*********************************************************
@@ -259,6 +326,32 @@ stock CS_SwapTeams()
 		if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
 		{
 			ChangeClientTeam(i, GetOtherTeam(GetClientTeam(i)));
+		}
+	}
+}
+
+/*
+ * swap all players to the opposite team using CS_SwitchTeam (no kill)
+ * so the character-select panel opens, like a fresh join
+ *
+ * @noreturn
+ */
+
+stock CS_SwapTeamsChoice()
+{
+	for (new i = 1; i <= MaxClients; i++)
+{
+		if (IsClientInGame(i) && GetClientTeam(i) > 1)
+		{
+			if (IsClientSourceTV(i)) continue;
+
+			new other_team = GetOtherTeam(GetClientTeam(i));
+			CS_SwitchTeam(i, other_team);
+
+			if (IsFakeClient(i))
+			{
+				CS_RespawnPlayer(i);
+			}
 		}
 	}
 }
