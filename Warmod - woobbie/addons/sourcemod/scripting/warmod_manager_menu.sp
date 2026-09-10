@@ -1,6 +1,3 @@
-// =========================================================================
-// Definitions & Constants
-// =========================================================================
 
 #pragma semicolon 1
 
@@ -9,7 +6,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION  "1.2.6"
+#define PLUGIN_VERSION  "1.2.7"
 #define MODE_WARMOD     0
 #define MODE_MIX        1
 #define DISC_5V5        0
@@ -20,20 +17,23 @@
 #define ROUNDS_9        2
 #define ROUNDS_6        3
 
-// =========================================================================
-// Global Variables
-// =========================================================================
-
 int     g_iMode;
 int     g_iDiscipline;
 int     g_iRounds;
 
 char    g_sConfigPath[PLATFORM_MAX_PATH];
 
+native bool Warmod_SetReadySystem(bool enable);
+native void Warmod_LaunchWarmup();
+native void Warmod_ApplyWarmupSettings();
 
-// =========================================================================
-// Plugin Information
-// =========================================================================
+public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
+{
+    MarkNativeAsOptional("Warmod_SetReadySystem");
+    MarkNativeAsOptional("Warmod_LaunchWarmup");
+    MarkNativeAsOptional("Warmod_ApplyWarmupSettings");
+    return APLRes_Success;
+}
 
 public Plugin myinfo = {
     name        = "WarMod Manager - Menu",
@@ -43,48 +43,38 @@ public Plugin myinfo = {
     url         = "https://github.com/Woobb1e"
 };
 
-// =========================================================================
-// Standard Callbacks (Plugin Start)
-// =========================================================================
-
 public void OnPluginStart() {
     LoadTranslations("warmod_manager/menus");
 
-    BuildConfigPath();
-    LoadSettings();
+    build_config_path();
+    load_settings();
 
-    RegAdminCmd("sm_warmix", Cmd_Warmix, ADMFLAG_CUSTOM1, "Open WarMod Manager menu");
-    RegConsoleCmd("warmix", Cmd_Warmix, "Open WarMod Manager menu");
-    RegAdminCmd("sm_warmix_mode", Cmd_AdminMode, ADMFLAG_CUSTOM1, "Set match mode (0=WarMod, 1=Mix)");
-    RegAdminCmd("sm_warmix_disc", Cmd_AdminDiscipline, ADMFLAG_CUSTOM1, "Set discipline (0=5v5, 1=2v2, 2=1v1)");
-    RegAdminCmd("sm_warmix_rounds", Cmd_AdminRounds, ADMFLAG_CUSTOM1, "Set rounds (0=MR15, 1=MR12, 2=MR9, 3=MR6)");
-    RegAdminCmd("sm_warmix_loadcfg", Cmd_ReloadConfig, ADMFLAG_CUSTOM1, "Reload settings from config file");
-    RegAdminCmd("sm_warmix_save", Cmd_SaveConfig, ADMFLAG_CUSTOM1, "Save current settings to config file");
-    RegAdminCmd("sm_warmix_status", Cmd_ShowStatus, ADMFLAG_CUSTOM1, "Show current saved settings");
+    RegAdminCmd("sm_warmix", cmd_warmix, ADMFLAG_CUSTOM1, "Open WarMod Manager menu");
+    RegConsoleCmd("warmix", cmd_warmix, "Open WarMod Manager menu");
+    RegAdminCmd("sm_wm", cmd_warmix, ADMFLAG_CUSTOM1, "Open WarMod Manager menu (short)");
+    RegConsoleCmd("wm", cmd_warmix, "Open WarMod Manager menu (short)");
+    RegAdminCmd("sm_warmix_mode", cmd_admin_mode, ADMFLAG_CUSTOM1, "Set match mode (0=WarMod, 1=Mix)");
+    RegAdminCmd("sm_warmix_disc", cmd_admin_discipline, ADMFLAG_CUSTOM1, "Set discipline (0=5v5, 1=2v2, 2=1v1)");
+    RegAdminCmd("sm_warmix_rounds", cmd_admin_rounds, ADMFLAG_CUSTOM1, "Set rounds (0=MR15, 1=MR12, 2=MR9, 3=MR6)");
+    RegAdminCmd("sm_warmix_loadcfg", cmd_reload_config, ADMFLAG_CUSTOM1, "Reload settings from config file");
+    RegAdminCmd("sm_warmix_save", cmd_save_config, ADMFLAG_CUSTOM1, "Save current settings to config file");
+    RegAdminCmd("sm_warmix_status", cmd_show_status, ADMFLAG_CUSTOM1, "Show current saved settings");
 }
 
-// =========================================================================
-// Commands (!warmix - Admin Only)
-// =========================================================================
-
-public Action Cmd_Warmix(int client, int args) {
-    if (!IsValidClient(client)) {
+public Action cmd_warmix(int client, int args) {
+    if (!is_valid_client(client)) {
         return Plugin_Handled;
     }
     if (!CheckCommandAccess(client, "sm_warmix", ADMFLAG_CUSTOM1, true)) {
         ReplyToCommand(client, "%t", "No_Permission");
         return Plugin_Handled;
     }
-    ShowMainMenu(client);
+    show_main_menu(client);
     return Plugin_Handled;
 }
 
-// =========================================================================
-// Menu Functions (Main Menu Display)
-// =========================================================================
-
-void ShowMainMenu(int client) {
-    Menu menu = new Menu(MainMenuHandler, MENU_ACTIONS_ALL);
+void show_main_menu(int client) {
+    Menu menu = new Menu(main_menu_handler, MENU_ACTIONS_ALL);
 
     char sTitle[128];
     Format(sTitle, sizeof(sTitle), "%T", "Menu_Title", client);
@@ -127,11 +117,7 @@ void ShowMainMenu(int client) {
     menu.Display(client, 30);
 }
 
-// =========================================================================
-// Menu Handler (Selection Cycling & Start Listen)
-// =========================================================================
-
-public int MainMenuHandler(Menu menu, MenuAction action, int param1, int param2) {
+public int main_menu_handler(Menu menu, MenuAction action, int param1, int param2) {
     switch (action) {
         case MenuAction_Select: {
             char info[32];
@@ -139,10 +125,10 @@ public int MainMenuHandler(Menu menu, MenuAction action, int param1, int param2)
 
             if (StrEqual(info, "mode")) {
                 g_iMode = (g_iMode + 1) % 2;
-                SaveSettings();
+                save_settings();
             } else if (StrEqual(info, "discipline")) {
                 g_iDiscipline = (g_iDiscipline + 1) % 3;
-                SaveSettings();
+                save_settings();
 
                 // Apply player requirements immediately so the hostname
                 // [Waiting: N] tracks the selected discipline (5v5/2v2/1v1)
@@ -151,12 +137,13 @@ public int MainMenuHandler(Menu menu, MenuAction action, int param1, int param2)
                 ServerCommand("wm_min_ready %d", iPlayers);
             } else if (StrEqual(info, "rounds")) {
                 g_iRounds = (g_iRounds + 1) % 4;
-                SaveSettings();
+                save_settings();
+                apply_match_settings();
             } else if (StrEqual(info, "listen")) {
-                CreateTimer(0.1, Timer_ApplyAndRestart, GetClientUserId(param1), TIMER_FLAG_NO_MAPCHANGE);
+                CreateTimer(0.1, timer_apply_and_restart, GetClientUserId(param1), TIMER_FLAG_NO_MAPCHANGE);
                 return 0;   // hide menu - no redraw
             }
-            ShowMainMenu(param1);
+            reopen_menu(param1);
         }
         case MenuAction_End: {
             delete menu;
@@ -165,13 +152,28 @@ public int MainMenuHandler(Menu menu, MenuAction action, int param1, int param2)
     return 0;
 }
 
-// =========================================================================
-// Timers (Apply Settings & Restart Match)
-// =========================================================================
+    void reopen_menu(int client)
+    {
+        if (is_valid_client(client))
+        {
+            CreateTimer(0.15, timer_reopen_menu, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+        }
+    }
 
-public Action Timer_ApplyAndRestart(Handle timer, any userid) {
+    public Action timer_reopen_menu(Handle timer, any userid)
+    {
+        int client = GetClientOfUserId(userid);
+        if (is_valid_client(client))
+        {
+            show_main_menu(client);
+        }
+        return Plugin_Stop;
+    }
+
+    public Action timer_apply_and_restart(Handle timer, any userid)
+    {
     int client = GetClientOfUserId(userid);
-    if (!IsValidClient(client)) {
+    if (!is_valid_client(client)) {
         return Plugin_Stop;
     }
 
@@ -202,11 +204,32 @@ public Action Timer_ApplyAndRestart(Handle timer, any userid) {
 
     ServerCommand("wm_match_config %s", sConfigFile);
     ServerCommand("exec %s", sConfigFile);
+
+    // Apply full warmup configuration AFTER the ruleset exec so warmup values
+    // (ruleset_warmup.cfg: mp_roundtime 0, mp_buytime 9999, mp_freezetime 0,
+    // mp_autokick 0, sv_alltalk 1, $16000) always win over the match config's
+    // mp_ settings. Also resets match state and fires Warmod_OnWarmup.
+    if (can_control_warmod())
+    {
+        Warmod_ApplyWarmupSettings();
+    }
+
+    // Match settings LAST: ruleset_warmup.cfg resets wm_max_rounds to 0, so
+    // re-asserting here guarantees the menu values are the final state.
     ServerCommand("wm_max_rounds %d", iRounds);
     ServerCommand("wm_max_players %d", iPlayers);
     ServerCommand("wm_min_ready %d", iPlayers);
-    ServerCommand("mp_restartgame 1");
+    apply_match_settings();
 
+    // Launch warmup: enable the ready system and show the ready panel
+    if (can_control_warmod())
+    {
+        Warmod_LaunchWarmup();
+    }
+    else
+    {
+        ServerCommand("mp_restartgame 1");
+    }
     char sMode[16];
     if (g_iMode == MODE_WARMOD)
         strcopy(sMode, sizeof(sMode), "WarMod");
@@ -226,11 +249,52 @@ public Action Timer_ApplyAndRestart(Handle timer, any userid) {
     return Plugin_Stop;
 }
 
-// =========================================================================
-// Config File (Load / Save Settings)
-// =========================================================================
+bool can_control_warmod()
+{
+    return (GetFeatureStatus(FeatureType_Native, "Warmod_SetReadySystem") == FeatureStatus_Available);
+}
 
-void BuildConfigPath() {
+void apply_match_settings()
+{
+    if (!LibraryExists("warmod"))
+    {
+        return;
+    }
+
+    int iPlayers = (g_iDiscipline == DISC_5V5) ? 10 : ((g_iDiscipline == DISC_2V2) ? 4 : 2);
+    int iRounds  = (g_iRounds == ROUNDS_15) ? 15 : ((g_iRounds == ROUNDS_12) ? 12 : ((g_iRounds == ROUNDS_9) ? 9 : 6));
+
+    ServerCommand("wm_max_players %d", iPlayers);
+    ServerCommand("wm_min_ready %d", iPlayers);
+    ServerCommand("wm_max_rounds %d", iRounds);
+}
+
+public void OnHalfTime()
+{
+    apply_match_settings();
+}
+
+public void OnLiveOn3()
+{
+    apply_match_settings();
+}
+
+public void Warmod_OnWarmup()
+{
+    apply_match_settings();
+
+    if (can_control_warmod())
+    {
+        Warmod_SetReadySystem(true);
+    }
+}
+
+public void OnMapStart()
+{
+    apply_match_settings();
+}
+
+void build_config_path() {
     BuildPath(Path_SM, g_sConfigPath, sizeof(g_sConfigPath), "configs/warmod_manager/menu_settings.cfg");
 
     // Ensure the directory exists before writing
@@ -241,12 +305,12 @@ void BuildConfigPath() {
     }
 }
 
-void LoadSettings() {
-    KeyValues kv = new KeyValues("WarModManager");
+void load_settings() {
+    KeyValues kv = new KeyValues("menu_settings");
 
     if (!kv.ImportFromFile(g_sConfigPath)) {
         // File missing -> create it with current defaults
-        SaveSettings();
+        save_settings();
     } else {
         g_iMode       = kv.GetNum("mode",       MODE_WARMOD);
         g_iDiscipline = kv.GetNum("discipline", DISC_5V5);
@@ -264,20 +328,21 @@ void LoadSettings() {
     delete kv;
 }
 
-void SaveSettings() {
-    KeyValues kv = new KeyValues("WarModManager");
+void save_settings() 
+{
+    KeyValues kv = new KeyValues("menu_settings");
     kv.SetNum("mode",       g_iMode);
     kv.SetNum("discipline", g_iDiscipline);
     kv.SetNum("rounds",     g_iRounds);
+    
+    // Ensure we are at the root node before exporting
+    kv.Rewind();
     kv.ExportToFile(g_sConfigPath);
+    
     delete kv;
 }
 
-// =========================================================================
-// Admin Console Commands (Direct Settings Control)
-// =========================================================================
-
-public Action Cmd_AdminMode(int client, int args) {
+public Action cmd_admin_mode(int client, int args) {
     if (args < 1) {
         ReplyToCommand(client, "Usage: sm_warmix_mode <0|1>  (0 = WarMod, 1 = Mix)");
         return Plugin_Handled;
@@ -293,12 +358,12 @@ public Action Cmd_AdminMode(int client, int args) {
     }
 
     g_iMode = iValue;
-    SaveSettings();
+    save_settings();
     ReplyToCommand(client, "[WarMod Manager] Mode set to %s (saved).", (iValue == MODE_WARMOD) ? "WarMod" : "Mix");
     return Plugin_Handled;
 }
 
-public Action Cmd_AdminDiscipline(int client, int args) {
+public Action cmd_admin_discipline(int client, int args) {
     if (args < 1) {
         ReplyToCommand(client, "Usage: sm_warmix_disc <0|1|2>  (0 = 5v5, 1 = 2v2, 2 = 1v1)");
         return Plugin_Handled;
@@ -320,12 +385,12 @@ public Action Cmd_AdminDiscipline(int client, int args) {
     ServerCommand("wm_max_players %d", iPlayers);
     ServerCommand("wm_min_ready %d", iPlayers);
 
-    SaveSettings();
+    save_settings();
     ReplyToCommand(client, "[WarMod Manager] Discipline set to %dv%d (saved).", iPlayers / 2, iPlayers / 2);
     return Plugin_Handled;
 }
 
-public Action Cmd_AdminRounds(int client, int args) {
+public Action cmd_admin_rounds(int client, int args) {
     if (args < 1) {
         ReplyToCommand(client, "Usage: sm_warmix_rounds <0|1|2|3>  (0 = MR15, 1 = MR12, 2 = MR9, 3 = MR6)");
         return Plugin_Handled;
@@ -341,26 +406,26 @@ public Action Cmd_AdminRounds(int client, int args) {
     }
 
     g_iRounds = iValue;
-    SaveSettings();
+    save_settings();
 
     int iRnd = (iValue == ROUNDS_15) ? 15 : (iValue == ROUNDS_12) ? 12 : (iValue == ROUNDS_9) ? 9 : 6;
     ReplyToCommand(client, "[WarMod Manager] Rounds set to MR%d (saved).", iRnd);
     return Plugin_Handled;
 }
 
-public Action Cmd_ReloadConfig(int client, int args) {
-    LoadSettings();
+public Action cmd_reload_config(int client, int args) {
+    load_settings();
     ReplyToCommand(client, "[WarMod Manager] Settings reloaded from config file.");
     return Plugin_Handled;
 }
 
-public Action Cmd_SaveConfig(int client, int args) {
-    SaveSettings();
+public Action cmd_save_config(int client, int args) {
+    save_settings();
     ReplyToCommand(client, "[WarMod Manager] Current settings saved to config file.");
     return Plugin_Handled;
 }
 
-public Action Cmd_ShowStatus(int client, int args) {
+public Action cmd_show_status(int client, int args) {
     char sMode[16];
     strcopy(sMode, sizeof(sMode), (g_iMode == MODE_WARMOD) ? "WarMod" : "Mix");
 
@@ -373,10 +438,6 @@ public Action Cmd_ShowStatus(int client, int args) {
     return Plugin_Handled;
 }
 
-// =========================================================================
-// Helper Functions
-// =========================================================================
-
-bool IsValidClient(int client) {
+bool is_valid_client(int client) {
     return (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client));
 }
