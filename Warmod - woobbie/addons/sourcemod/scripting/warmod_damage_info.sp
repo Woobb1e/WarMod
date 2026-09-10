@@ -36,16 +36,17 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 
 public Plugin myinfo =
 {
+
     name = "Warmod damage info",
     author = "Woobbie",
     description = "Displays damage info during live competitive match rounds (first half, second half and overtime)",
-    version = "3.3.0",
+    version = "3.3.1",
     url = "https://github.com/Woobb1e"
+
 };
 
 public void OnPluginStart()
 {
-    // Dedicated CS:S v34 verification
     char game[32];
     GetGameFolderName(game, sizeof(game));
     if (!StrEqual(game, "cstrike", false))
