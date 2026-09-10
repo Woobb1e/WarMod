@@ -20,7 +20,8 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |-- warmod_damage_colors.cfg
     |   |   |-- warmod_live_override.txt
     |   |   |-- warmod_live_override_knife.txt
-    |   |   |-- warmod_manager/menu_settings.cfg
+    |   |   |-- warmod_manager/
+    |   |   |   |-- menu_settings.cfg
     |   |-- scripting/
     |   |   |-- warmod.sp
     |   |   |-- warmod_manager_menu.sp `1.2.6`
