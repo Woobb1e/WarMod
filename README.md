@@ -1,5 +1,5 @@
 
-# WarMod & WarMod Manager `1.6.1` Beta 
+# WarMod & WarMod Manager `1.6.2` Beta 
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
@@ -93,7 +93,6 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `!pwd` / `!pw` | Set or show password (`PASSWORD` flag) |
 | `!wm_bot_ready` | Force bots ready |
 | `!wm_bot_respawn` | Respawn dead bots |
-| `!wm_bot_status` | Show bot status |
 | `!score` | Print score (console) |
 | `!wm_version` | Print version (console) |
 | `!wm_cash` | Show teammates money |
@@ -177,7 +176,7 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `wm_warmup_respawn` | `1` | Respawn in warmup |
 | `wm_auto_kick_team` | `0` | Kick losing team |
 | `wm_auto_kick_delay` | `10` | Kick wait seconds |
-| `wm_bot_count` | `0` | Count bots as ready |
+| `wm_bot_count` | `0` (`1` in ruleset_global.cfg) | Count bots as ready |
 | `wm_block_nightvision` | `1` | Block nightvision |
 | `wm_block_warm_up_grenades` | `0` | Block warmup nades |
 | `wm_bomb_frags` | `0` | 3 pts for plant boom |
@@ -223,6 +222,8 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 
 | Version | Notes |
 | :--- | :--- |
+| `1.6.2` | Halftime class menu fix, `wm_half_delay` cvar, command docs, deleted `wm_bot_status` |
 | `1.6.1` | Fixed score restore at halftime, menu config save fix |
 | `1.6.0` | Halftime cooldown restart, `!wm` alias, ready panel on `!info` only |
 
+--
