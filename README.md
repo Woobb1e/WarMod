@@ -6,7 +6,6 @@
 | Requirement | Version |
 | :--- | :--- |
 | SourceMod | `1.11+` |
-| MetaMod:Source | `1.12+` |
 | ClientMod API | required (`clientmod` + `multicolors` includes for chat colors) |
 
 Copy the `Warmod - woobbie` folder content into `cstrike/`.
@@ -16,9 +15,6 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
 ## Files
 
 ```text
-D:/WarMod-main
-|-- README.md
-|-- Warmod - woobbie/
     |-- addons/sourcemod/
     |   |-- configs/
     |   |   |-- warmod_damage_colors.cfg
