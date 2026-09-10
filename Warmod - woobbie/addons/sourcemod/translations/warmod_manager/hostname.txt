@@ -11,21 +11,6 @@
         "en"            "[Full]"
         "ru"            "[Полный]"
     }
-    "Hostname_Knife"
-    {
-        "en"            "[Knife Round]"
-        "ru"            "[Ножевой раунд]"
-    }
-    "Hostname_HalfTime"
-    {
-        "en"            "[Half Time]"
-        "ru"            "[Перерыв]"
-    }
-    "Hostname_Overtime"
-    {
-        "en"            "[Overtime]"
-        "ru"            "[Овертайм]"
-    }
     "Hostname_End"
     {
         "en"            "[Match End]"
