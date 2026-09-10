@@ -36,11 +36,13 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 }
 
 public Plugin myinfo = {
+
     name        = "WarMod Manager - Menu",
     author      = "Woobbie",
     description = "Match type menu for WarMod",
     version     = PLUGIN_VERSION,
     url         = "https://github.com/Woobb1e"
+
 };
 
 public void OnPluginStart() {
