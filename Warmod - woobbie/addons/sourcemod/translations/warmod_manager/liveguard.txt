@@ -1,0 +1,30 @@
+"Phrases"
+{
+    "LiveGuard_Panel_Title"
+    {
+        "#format"   "{1:d}"
+        "en"        "Live Guard : {1}"
+    }
+    "LiveGuard_Respawned"
+    {
+        "en"        "Live Guard : Online"
+    }
+    "LiveGuard_Kick_Reason"
+    {
+        "en"        "AFK during match halftime"
+    }
+    "LiveGuard_Ban_Reason"
+    {
+        "en"        "AFK during match halftime"
+    }
+    "LiveGuard_Kick_Broadcast"
+    {
+        "#format"   "{1:s}"
+        "en"        "<Live Guard> Player {1} was kicked for being AFK."
+    }
+    "LiveGuard_Ban_Broadcast"
+    {
+        "#format"   "{1:s},{2:d}"
+        "en"        "<Live Guard> Player {1} was banned for {2} minutes for being AFK."
+    }
+}

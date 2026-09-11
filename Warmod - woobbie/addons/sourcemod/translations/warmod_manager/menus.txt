@@ -1,0 +1,75 @@
+"Phrases"
+{
+    //  MENU PANEL
+
+    // --- Panel title ---
+
+    "Menu_Title"
+    {
+        "en"            "WarMod Manager\nDeveloped by Woobbie & Kam\n "
+    }
+
+    // --- Item labels (left of the colon) ---
+
+    "Menu_Mode"
+    {
+        "en"            "Game Mode"
+    }
+    "Menu_Discipline"
+    {
+        "en"            "Discipline"
+    }
+    "Menu_Rounds"
+    {
+        "en"            "Rounds"
+    }
+
+    // --- Mode values (right of the colon) ---
+
+    "Menu_Mode_WarMod"
+    {
+        "en"            "WarMod"
+    }
+    "Menu_Mode_Mix"
+    {
+        "en"            "Mix"
+    }
+
+    // --- Listen button ---
+
+    "Menu_StartListen"
+    {
+        "en"            "Start Listen"
+    }
+
+    //  CHAT MESSAGES
+
+    "Menu_Applied"
+    {
+        "#format"       "{1:s},{2:s},{3:i}"
+        "en"            "{2} - MR{3} - {1} mode applied!"
+    }
+    "No_Permission"
+    {
+        "en"            "<WarMod> You do not have permission to use this command."
+    }
+
+    //  LEGACY (unused, kept for reference)
+
+    "Menu_ModeFormat"
+    {
+        "#format"       "{1:s}"
+        "en"            "Game Mode: {1}"
+    }
+    "Menu_DisciplineFormat"
+    {
+        "#format"       "{1:i},{2:i}"
+        "en"            "Discipline: {1}x{2}"
+    }
+    "Menu_RoundsFormat"
+    {
+        "#format"       "{1:i}"
+        "en"            "Rounds: {1}"
+    }
+}
+
