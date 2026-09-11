@@ -1,5 +1,5 @@
 
-# WarMod & WarMod Manager `1.6.2` Beta 
+# WarMod & WarMod Manager `1.7.7` Beta 
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
@@ -24,10 +24,10 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |   |-- menu_settings.cfg
     |   |-- scripting/
     |   |   |-- warmod.sp
-    |   |   |-- warmod_manager_menu.sp `1.2.6`
-    |   |   |-- warmod_manager_hostname.sp `1.3.3`
-    |   |   |-- warmod_manager_liveguard.sp `1.3.3`
-    |   |   |-- warmod_damage_info.sp `3.3.0`
+    |   |   |-- warmod_manager_menu.sp 
+    |   |   |-- warmod_manager_hostname.sp 
+    |   |   |-- warmod_manager_liveguard.sp 
+    |   |   |-- warmod_damage_info.sp 
     |   |   |-- include/warmod.inc
     |   |-- translations/
     |       |-- warmod.phrases.txt
