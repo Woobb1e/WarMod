@@ -46,4 +46,17 @@
 	{
 		"en"		"That player left the game!"
 	}
+
+	"ReadyMenu_Title"
+	{
+		"en"		"Are you ready to start the match?"
+	}
+	"ReadyMenu_Accept"
+	{
+		"en"		"Accept / Ready"
+	}
+	"ReadyMenu_Decline"
+	{
+		"en"		"Decline / Not yet"
+	}
 }
