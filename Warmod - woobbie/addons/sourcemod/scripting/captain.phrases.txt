@@ -1,0 +1,49 @@
+"Phrases"
+{
+	"One per team"
+	{
+		"en"		"Captains mode initiated! Please join teams or wait for auto-selection."
+	}
+	"Autoselecting"
+	{
+		"#format"	"{1:i}"
+		"en"		"Auto-selecting captains in {1} seconds..."
+	}
+	"Captain T in team"
+	{
+		"en"		"The Terrorist Captain is already in this team!"
+	}
+	"Captain CT in team"
+	{
+		"en"		"The Counter-Terrorist Captain is already in this team!"
+	}
+	"SelectTeam"
+	{
+		"en"		"Select a team for yourself"
+	}
+	"Counter-Terrorists force"
+	{
+		"en"		"Counter-Terrorists"
+	}
+	"Terrorists force"
+	{
+		"en"		"Terrorists"
+	}
+	"Competitor left the game"
+	{
+		"en"		"Your competitor left the game!"
+	}
+	"SelectPlayer"
+	{
+		"en"		"Select a player for your team"
+	}
+	"Not enough"
+	{
+		"#format"	"{1:i}"
+		"en"		"Not enough players! Need {1} more."
+	}
+	"Player left the game"
+	{
+		"en"		"That player left the game!"
+	}
+}
