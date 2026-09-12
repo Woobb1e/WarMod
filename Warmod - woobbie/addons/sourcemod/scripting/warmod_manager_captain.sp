@@ -28,6 +28,8 @@ bool g_bCaptainsChosen = false;
 int g_iAutoSelectCountdown = -1;
 
 Menu g_hMenu = null;
+bool g_bPlayerReady[MAXPLAYERS + 1];
+Handle g_hReadyTimer = null;
 
 public Plugin myinfo = {
     name        = "WarMod Manager - Captains",
@@ -46,6 +48,8 @@ public void OnPluginStart()
     g_cvCaptainsWThrow = CreateConVar("wm_captains_watermelon_throw", "0", "Enable captains watermelon throwing", FCVAR_NONE, true, 0.0, true, 1.0);
     
     AddCommandListener(Command_JoinTeam, "jointeam");
+    AddCommandListener(Command_Say, "say");
+    AddCommandListener(Command_Say, "say_team");
     RegConsoleCmd("sm_c", Command_TeamName, "Change team name (Captains only)");
 
     HookEvent("player_spawn", Event_PlayerSpawn);
@@ -96,6 +100,11 @@ void Captains_ResetState()
     {
         delete g_hMenu;
         g_hMenu = null;
+    }
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
     }
 }
 
@@ -313,12 +322,6 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
     if (!g_bCaptainsModeActive || g_bCaptainsChosen)
         return;
         
-    char weapon[64];
-    event.GetString("weapon", weapon, sizeof(weapon));
-    
-    if (StrEqual(weapon, "knife", false) || StrEqual(weapon, "watermelon_projectile", false))
-        return;
-        
     int client = GetClientOfUserId(event.GetInt("userid"));
     int attacker = GetClientOfUserId(event.GetInt("attacker"));
     
@@ -355,7 +358,13 @@ void StripAndGiveKnife(int client)
         }
         int knife = GetPlayerWeaponSlot(client, 2);
         if (knife == -1)
-            GivePlayerItem(client, "weapon_knife");
+        {
+            knife = GivePlayerItem(client, "weapon_knife");
+        }
+        if (knife != -1)
+        {
+            EquipPlayerWeapon(client, knife);
+        }
     }
 }
 
@@ -400,9 +409,7 @@ public int Handler_SelectTeam(Menu menu, MenuAction action, int param1, int para
         
         g_bCaptainsModeActive = false;
         g_bCaptainsChosen = true;
-        FakeClientCommand(param1, "say /r");
-        if (IsClientInGame(g_iLoser))
-            FakeClientCommand(g_iLoser, "say /r");
+        StartReadyTimer();
     }
     else if (action == MenuAction_End)
     {
@@ -442,10 +449,13 @@ void DisplayPlayersToClient(int client)
         {
             PrintCenterTextAll("%T", "Not enough", LANG_SERVER, minReady - inGameCount);
         }
+        else
+        {
+            StartReadyTimer();
+        }
         
         g_bCaptainsModeActive = false;
         g_bCaptainsChosen = true;
-        FakeClientCommand(client, "say /r");
         return;
     }
     
@@ -514,7 +524,9 @@ public int Handler_SelectPlayer(Menu menu, MenuAction action, int param1, int pa
                 
             g_bCaptainsModeActive = false;
             g_bCaptainsChosen = true;
-            FakeClientCommand(param1, "say /r");
+            
+            StartReadyTimer();
+            
             if (g_hMenu != null)
             {
                 delete g_hMenu;
@@ -610,16 +622,16 @@ public Action Command_TeamName(int client, int args)
     int team = GetClientTeam(client);
     if (team == 2)
     {
-        ConVar cvTName = FindConVar("wm_t_name");
+        ConVar cvTName = FindConVar("wm_t");
         if (cvTName != null) cvTName.SetString(name);
-        else ServerCommand("wm_t_name \"%s\"", name);
+        else ServerCommand("wm_t \"%s\"", name);
         PrintToChatAll("%s Terrorist team name set to: \x03%s", PREFIX, name);
     }
     else if (team == 3)
     {
-        ConVar cvCTName = FindConVar("wm_ct_name");
+        ConVar cvCTName = FindConVar("wm_ct");
         if (cvCTName != null) cvCTName.SetString(name);
-        else ServerCommand("wm_ct_name \"%s\"", name);
+        else ServerCommand("wm_ct \"%s\"", name);
         PrintToChatAll("%s Counter-Terrorist team name set to: \x03%s", PREFIX, name);
     }
     else
@@ -628,4 +640,156 @@ public Action Command_TeamName(int client, int args)
     }
 
     return Plugin_Handled;
+}
+
+void SendReadyMenu(int client)
+{
+    if (client == 0 || !IsClientInGame(client) || g_bPlayerReady[client]) return;
+    Menu menu = new Menu(Handler_ReadyMenu);
+    
+    char buffer[128];
+    Format(buffer, sizeof(buffer), "%T", "ReadyMenu_Title", client);
+    menu.SetTitle(buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "ReadyMenu_Accept", client);
+    menu.AddItem("yes", buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "ReadyMenu_Decline", client);
+    menu.AddItem("no", buffer);
+    
+    menu.Display(client, 9);
+}
+
+public int Handler_ReadyMenu(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_Select)
+    {
+        char info[32];
+        menu.GetItem(param2, info, sizeof(info));
+        if (StrEqual(info, "yes"))
+        {
+            g_bPlayerReady[param1] = true;
+            FakeClientCommand(param1, "say /r");
+            FakeClientCommand(param1, "say .ready");
+        }
+    }
+    else if (action == MenuAction_End)
+    {
+        delete menu;
+    }
+    return 0;
+}
+
+public int OnResetMatch()
+{
+    Captains_ResetState();
+    CreateTimer(2.0, Timer_CheckActivation);
+    return 0;
+}
+
+public int OnEndMatch()
+{
+    Captains_ResetState();
+    return 0;
+}
+
+public int Warmod_OnWarmup()
+{
+    Captains_ResetState();
+    CreateTimer(2.0, Timer_CheckActivation);
+    return 0;
+}
+
+public int Warmod_OnMatchCancelled()
+{
+    Captains_ResetState();
+    CreateTimer(2.0, Timer_CheckActivation);
+    return 0;
+}
+
+public Action Timer_CheckActivation(Handle timer)
+{
+    CheckCaptainActivation();
+    return Plugin_Stop;
+}
+
+void StartReadyTimer()
+{
+    for (int i = 1; i <= MaxClients; i++)
+        g_bPlayerReady[i] = false;
+        
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
+    
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
+            SendReadyMenu(i);
+    }
+    
+    // repeating timer bah tban l menu
+    g_hReadyTimer = CreateTimer(10.0, Timer_ReopenReadyMenu, _, TIMER_REPEAT);
+}
+
+public Action Timer_ReopenReadyMenu(Handle timer)
+{
+    if (!g_bCaptainsChosen)
+    {
+        g_hReadyTimer = null;
+        return Plugin_Stop;
+    }
+    
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1 && !g_bPlayerReady[i])
+        {
+            SendReadyMenu(i);
+        }
+    }
+    return Plugin_Continue;
+}
+
+public Action Command_Say(int client, const char[] command, int args)
+{
+    if (!g_bCaptainsChosen || client == 0 || !IsClientInGame(client))
+        return Plugin_Continue;
+        
+    char text[32];
+    GetCmdArgString(text, sizeof(text));
+    StripQuotes(text);
+    
+    if (StrEqual(text, "/r", false) || StrEqual(text, ".ready", false) || StrEqual(text, "!ready", false))
+    {
+        g_bPlayerReady[client] = true;
+    }
+    else if (StrEqual(text, "/ur", false) || StrEqual(text, ".unready", false) || StrEqual(text, "!unready", false))
+    {
+        g_bPlayerReady[client] = false;
+    }
+    return Plugin_Continue;
+}
+
+public int OnLiveOn3()
+{
+    Captains_OnMatchStart();
+    return 0;
+}
+public int Warmod_OnLiveStarting()
+{
+    Captains_OnMatchStart();
+    return 0;
+}
+
+void Captains_OnMatchStart()
+{
+    g_bCaptainsModeActive = false;
+    g_bCaptainsChosen = false;
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
 }
