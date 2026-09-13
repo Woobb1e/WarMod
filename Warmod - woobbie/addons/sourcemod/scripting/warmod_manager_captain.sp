@@ -131,7 +131,7 @@ void CheckCaptainActivation()
     if (!g_cvCaptainsMod.BoolValue)
         return;
         
-    if (g_bCaptainsPlayed)
+    if (g_bCaptainsPlayed || g_bCaptainsModeActive)
         return;
         
     if (g_cvActive != null && !g_cvActive.BoolValue)
@@ -280,7 +280,7 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
             return Plugin_Handled;
         }
     }
-    else if (team == 0) // Auto assign
+    else if (team == 0)
     {
         if (g_iCaptainT != 0 && g_iCaptainCT != 0 && g_iCaptainT != client && g_iCaptainCT != client)
         {
@@ -296,7 +296,7 @@ public Action Command_Buy(int client, const char[] command, int args)
 {
     if (g_cvCaptainsMod.BoolValue && g_bCaptainsModeActive && !g_bCaptainsChosen)
     {
-        return Plugin_Handled; // Block buying during 1v1
+        return Plugin_Handled;
     }
     return Plugin_Continue;
 }
@@ -306,8 +306,17 @@ public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcas
     int client = GetClientOfUserId(event.GetInt("userid"));
     int team = event.GetInt("team");
     
-    if (!g_cvCaptainsMod.BoolValue || !g_bCaptainsModeActive)
+    if (!g_cvCaptainsMod.BoolValue)
         return Plugin_Continue;
+        
+    if (!g_bCaptainsModeActive)
+    {
+        if (g_bCaptainsChosen && !g_bCaptainsPlayed && team == 1 && g_iWinner != 0 && g_iLoser != 0)
+        {
+            Captains_ResumePicking();
+        }
+        return Plugin_Continue;
+    }
         
     if (team == 2)
     {
@@ -402,7 +411,7 @@ void StripAndGiveKnife(int client)
     {
         for (int i = 0; i < 5; i++)
         {
-            if (i == 2) continue; // skip knife (matn7iholkch ida kan 3andk knife)
+            if (i == 2) continue;
             int weapon = GetPlayerWeaponSlot(client, i);
             if (weapon != -1)
             {
@@ -545,6 +554,33 @@ public Action Timer_ReopenMenu(Handle timer, any userid)
         
     DisplayPlayersToClient(client);
     return Plugin_Stop;
+}
+
+void Captains_ResumePicking()
+{
+    if (g_hReadyTimer != null)
+    {
+        KillTimer(g_hReadyTimer);
+        g_hReadyTimer = null;
+    }
+    
+    g_bCaptainsChosen = false;
+    
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i))
+            CancelClientMenu(i);
+    }
+    
+    int winner_team = GetClientTeam(g_iWinner);
+    int looser_team = GetClientTeam(g_iLoser);
+    int winner_count = GetClientCountTeam(winner_team);
+    int looser_count = GetClientCountTeam(looser_team);
+    
+    if (looser_count < winner_count)
+        DisplayPlayersToClient(g_iLoser);
+    else
+        DisplayPlayersToClient(g_iWinner);
 }
 
 public int Handler_SelectPlayer(Menu menu, MenuAction action, int param1, int param2)
@@ -782,7 +818,6 @@ void StartReadyTimer()
             SendReadyMenu(i);
     }
     
-    // repeating timer bah tban l menu
     g_hReadyTimer = CreateTimer(10.0, Timer_ReopenReadyMenu, _, TIMER_REPEAT);
 }
 
