@@ -1,4 +1,3 @@
-
 #pragma semicolon 1
 
 #include <sourcemod>
@@ -6,7 +5,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION  "1.3.2"
+#define PLUGIN_VERSION  "1.3.3"
 #define MODE_WARMOD     0
 #define MODE_MIX        1
 #define DISC_5V5        0
@@ -117,6 +116,8 @@ public Action cmd_warmix(int client, int args) {
         ReplyToCommand(client, "%t", "No_Permission");
         return Plugin_Handled;
     }
+
+    load_settings();
     show_main_menu(client);
     return Plugin_Handled;
 }
@@ -340,6 +341,7 @@ void save_settings()
     kv.SetNum("rounds",     g_iRounds);
     
     // Ensure we are at the root node before exporting
+
     kv.Rewind();
     kv.ExportToFile(g_sConfigPath);
     
