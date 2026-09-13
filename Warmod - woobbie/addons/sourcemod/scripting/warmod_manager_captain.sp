@@ -691,7 +691,6 @@ public int Handler_ReadyMenu(Menu menu, MenuAction action, int param1, int param
         {
             g_bPlayerReady[param1] = true;
             FakeClientCommand(param1, "say /r");
-            FakeClientCommand(param1, "say .ready");
         }
     }
     else if (action == MenuAction_End)
