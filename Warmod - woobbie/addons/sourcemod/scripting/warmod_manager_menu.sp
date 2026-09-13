@@ -6,7 +6,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION  "1.3.1"
+#define PLUGIN_VERSION  "1.3.2"
 #define MODE_WARMOD     0
 #define MODE_MIX        1
 #define DISC_5V5        0
@@ -173,17 +173,12 @@ public int main_menu_handler(Menu menu, MenuAction action, int param1, int param
 
             if (StrEqual(info, "mode")) {
                 g_iMode = (g_iMode + 1) % 2;
-                save_settings();
-                apply_menu_settings(false);
             } else if (StrEqual(info, "discipline")) {
                 g_iDiscipline = (g_iDiscipline + 1) % 3;
-                save_settings();
-                apply_menu_settings(false);
             } else if (StrEqual(info, "rounds")) {
                 g_iRounds = (g_iRounds + 1) % 4;
-                save_settings();
-                apply_menu_settings(true);
             } else if (StrEqual(info, "listen")) {
+                save_settings();
                 CreateTimer(0.1, timer_apply_and_restart, GetClientUserId(param1), TIMER_FLAG_NO_MAPCHANGE);
                 return 0;
             }
