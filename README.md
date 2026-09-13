@@ -1,5 +1,5 @@
 
-# WarMod & WarMod Manager `1.7.7` Beta 
+# WarMod & WarMod Manager `1.8.0` Beta 
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
@@ -28,6 +28,8 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |-- warmod_manager_hostname.sp 
     |   |   |-- warmod_manager_liveguard.sp 
     |   |   |-- warmod_damage_info.sp 
+    |   |   |-- warmod_manager_captain.sp 
+    |   |   |-- warmod_manager_ask.sp 
     |   |   |-- include/warmod.inc
     |   |-- translations/
     |       |-- warmod.phrases.txt
@@ -35,6 +37,8 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |       |-- warmod_manager/hostname.txt
     |       |-- warmod_manager/liveguard.txt
     |       |-- warmod_manager/menus.txt
+    |       |-- warmod_manager/captain.phrases.txt
+    |       |-- warmod_manager/ask.phrases.txt
     |-- cfg/
         |-- autoexec.cfg
         |-- server.cfg
@@ -191,6 +195,11 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `wm_join_respawn_wait` | `0` | Respawn wait for class pick |
 | `wm_modifiers` | `1` | Green RCON, short team say |
 | `wm_hostname_info` | `1` | Dynamic hostname |
+| `wm_captains_enable` | `1` | Enable or Disable 0 Captains |
+| `wm_captains_auto_select_time` | `30` | Time for Auto select Captains |
+| `wm_captains_watermelon_throw` | `0` | Watermelon throw just for Fun |
+| `wm_replace_allow_ask` | `1` | Allow to replace Spectator |
+| `wm_replace_ask_command` | `ask` | Command /ask !ask .ask |
 
 ### Files & Internal
 
