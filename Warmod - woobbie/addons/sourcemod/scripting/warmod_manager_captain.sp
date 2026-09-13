@@ -251,9 +251,15 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
         return Plugin_Continue;
     }
     
-    if (g_iCaptainT != client && g_iCaptainCT != client && GetClientTeam(client) > 1)
+    if (g_iCaptainT != client && g_iCaptainCT != client)
+    {
+        if (GetClientTeam(client) != 1)
+        {
+            ChangeClientTeam(client, 1);
+        }
         return Plugin_Handled;
-        
+    }
+    
     if (team == 2 && g_iCaptainT != 0 && g_iCaptainT != client)
     {
         PrintToChat(client, "%s %T", PREFIX, "Captain T in team", client);
