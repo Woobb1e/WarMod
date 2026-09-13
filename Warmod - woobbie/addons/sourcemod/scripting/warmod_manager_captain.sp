@@ -51,6 +51,9 @@ public void OnPluginStart()
     AddCommandListener(Command_JoinTeam, "jointeam");
     AddCommandListener(Command_Say, "say");
     AddCommandListener(Command_Say, "say_team");
+    AddCommandListener(Command_Buy, "buy");
+    AddCommandListener(Command_Buy, "autobuy");
+    AddCommandListener(Command_Buy, "rebuy");
     RegConsoleCmd("sm_c", Command_TeamName, "Change team name (Captains only)");
 
     HookEvent("player_spawn", Event_PlayerSpawn);
@@ -169,14 +172,22 @@ public void OnClientDisconnect(int client)
     if (g_iCaptainT == client)
     {
         g_iCaptainT = 0;
-        if (g_bCaptainsModeActive)
+        if (g_bCaptainsModeActive || g_bCaptainsChosen)
+        {
+            g_bCaptainsModeActive = true;
+            g_bCaptainsChosen = false;
             g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+        }
     }
     else if (g_iCaptainCT == client)
     {
         g_iCaptainCT = 0;
-        if (g_bCaptainsModeActive)
+        if (g_bCaptainsModeActive || g_bCaptainsChosen)
+        {
+            g_bCaptainsModeActive = true;
+            g_bCaptainsChosen = false;
             g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+        }
     }
 }
 
@@ -246,31 +257,47 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
     
     if (team == 1)
     {
-        if (g_iAutoSelectCountdown <= 0 && (g_iCaptainT == client || g_iCaptainCT == client))
+        if (g_iAutoSelectCountdown != -1 && (g_iCaptainT == client || g_iCaptainCT == client))
             return Plugin_Handled;
         return Plugin_Continue;
     }
     
-    if (g_iCaptainT != client && g_iCaptainCT != client)
+    if (team == 2)
     {
-        if (GetClientTeam(client) != 1)
+        if (g_iCaptainT != 0 && g_iCaptainT != client)
         {
-            ChangeClientTeam(client, 1);
+            if (GetClientTeam(client) != 1) ChangeClientTeam(client, 1);
+            PrintToChat(client, "%s %T", PREFIX, "Captain T in team", client);
+            return Plugin_Handled;
         }
-        return Plugin_Handled;
+    }
+    else if (team == 3)
+    {
+        if (g_iCaptainCT != 0 && g_iCaptainCT != client)
+        {
+            if (GetClientTeam(client) != 1) ChangeClientTeam(client, 1);
+            PrintToChat(client, "%s %T", PREFIX, "Captain CT in team", client);
+            return Plugin_Handled;
+        }
+    }
+    else if (team == 0) // Auto assign
+    {
+        if (g_iCaptainT != 0 && g_iCaptainCT != 0 && g_iCaptainT != client && g_iCaptainCT != client)
+        {
+            if (GetClientTeam(client) != 1) ChangeClientTeam(client, 1);
+            return Plugin_Handled;
+        }
     }
     
-    if (team == 2 && g_iCaptainT != 0 && g_iCaptainT != client)
+    return Plugin_Continue;
+}
+
+public Action Command_Buy(int client, const char[] command, int args)
+{
+    if (g_cvCaptainsMod.BoolValue && g_bCaptainsModeActive && !g_bCaptainsChosen)
     {
-        PrintToChat(client, "%s %T", PREFIX, "Captain T in team", client);
-        return Plugin_Handled;
+        return Plugin_Handled; // Block buying during 1v1
     }
-    else if (team == 3 && g_iCaptainCT != 0 && g_iCaptainCT != client)
-    {
-        PrintToChat(client, "%s %T", PREFIX, "Captain CT in team", client);
-        return Plugin_Handled;
-    }
-    
     return Plugin_Continue;
 }
 
@@ -311,14 +338,22 @@ public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcas
         if (g_iCaptainT == client)
         {
             g_iCaptainT = 0;
-            if (g_bCaptainsModeActive)
+            if (g_bCaptainsModeActive || g_bCaptainsChosen)
+            {
+                g_bCaptainsModeActive = true;
+                g_bCaptainsChosen = false;
                 g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+            }
         }
         else if (g_iCaptainCT == client)
         {
             g_iCaptainCT = 0;
-            if (g_bCaptainsModeActive)
+            if (g_bCaptainsModeActive || g_bCaptainsChosen)
+            {
+                g_bCaptainsModeActive = true;
+                g_bCaptainsChosen = false;
                 g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+            }
         }
     }
     return Plugin_Continue;
@@ -703,8 +738,6 @@ public int Handler_ReadyMenu(Menu menu, MenuAction action, int param1, int param
 public int OnResetMatch()
 {
     Captains_ResetState();
-    if (!g_bCaptainsPlayed)
-        CreateTimer(2.0, Timer_CheckActivation);
     return 0;
 }
 
@@ -717,16 +750,12 @@ public int OnEndMatch()
 public int Warmod_OnWarmup()
 {
     Captains_ResetState();
-    if (!g_bCaptainsPlayed)
-        CreateTimer(2.0, Timer_CheckActivation);
     return 0;
 }
 
 public int Warmod_OnMatchCancelled()
 {
-    g_bCaptainsPlayed = false;
     Captains_ResetState();
-    CreateTimer(2.0, Timer_CheckActivation);
     return 0;
 }
 
