@@ -226,8 +226,10 @@ void ReplacePlayers(int asker, int spectator)
     int frags = GetClientFrags(asker);
     int deaths = GetClientDeaths(asker);
     int money = GetEntProp(asker, Prop_Send, "m_iAccount");
+    int playerClass = GetEntProp(asker, Prop_Send, "m_iClass");
 
     CS_SwitchTeam(spectator, team);
+    SetEntProp(spectator, Prop_Send, "m_iClass", playerClass);
     SetEntProp(spectator, Prop_Data, "m_iFrags", frags);
     SetEntProp(spectator, Prop_Data, "m_iDeaths", deaths);
     SetEntProp(spectator, Prop_Send, "m_iAccount", money);
@@ -244,24 +246,22 @@ void ReplacePlayers(int asker, int spectator)
         GetEntPropVector(asker, Prop_Data, "m_vecVelocity", vecVeloc);
 
         CS_RespawnPlayer(spectator);
-        
-        SetEntityHealth(spectator, health);
-        SetEntProp(spectator, Prop_Send, "m_ArmorValue", armor);
-        SetEntProp(spectator, Prop_Send, "m_bHasHelmet", hasHelmet ? 1 : 0);
-        
-        TeleportEntity(spectator, vecPos, vecAng, vecVeloc);
-        
-        for (int i = 0; i < 5; i++)
-        {
-            int wep = GetPlayerWeaponSlot(spectator, i);
-            while (wep != -1)
-            {
-                RemovePlayerItem(spectator, wep);
-                AcceptEntityInput(wep, "Kill");
-                wep = GetPlayerWeaponSlot(spectator, i);
-            }
-        }
-        
+
+        DataPack pack = new DataPack();
+        pack.WriteCell(GetClientUserId(spectator));
+        pack.WriteCell(health);
+        pack.WriteCell(armor);
+        pack.WriteCell(hasHelmet ? 1 : 0);
+        pack.WriteFloat(vecPos[0]);
+        pack.WriteFloat(vecPos[1]);
+        pack.WriteFloat(vecPos[2]);
+        pack.WriteFloat(vecAng[0]);
+        pack.WriteFloat(vecAng[1]);
+        pack.WriteFloat(vecAng[2]);
+        pack.WriteFloat(vecVeloc[0]);
+        pack.WriteFloat(vecVeloc[1]);
+        pack.WriteFloat(vecVeloc[2]);
+
         char weaponsToGive[32][64];
         int weaponClips[32];
         int weaponAmmoTypes[32];
@@ -292,18 +292,16 @@ void ReplacePlayers(int asker, int spectator)
             }
         }
         
+        pack.WriteCell(weaponCount);
         for (int i = 0; i < weaponCount; i++)
         {
-            int newWep = GivePlayerItem(spectator, weaponsToGive[i]);
-            if (newWep != -1)
-            {
-                if (weaponClips[i] != -1)
-                    SetEntProp(newWep, Prop_Send, "m_iClip1", weaponClips[i]);
-                    
-                if (weaponAmmoTypes[i] != -1 && weaponReserves[i] != -1)
-                    SetEntProp(spectator, Prop_Send, "m_iAmmo", weaponReserves[i], _, weaponAmmoTypes[i]);
-            }
+            pack.WriteString(weaponsToGive[i]);
+            pack.WriteCell(weaponClips[i]);
+            pack.WriteCell(weaponAmmoTypes[i]);
+            pack.WriteCell(weaponReserves[i]);
         }
+        
+        CreateTimer(0.1, Timer_RestorePlayer, pack, TIMER_DATA_HNDL_CLOSE);
     }
 
     ChangeClientTeam(asker, 1); 
@@ -315,4 +313,66 @@ void ReplacePlayers(int asker, int spectator)
             CPrintToChat(i, "%s %T", PREFIX, "Replaced", i, spectator, asker);
         }
     }
+}
+
+public Action Timer_RestorePlayer(Handle timer, DataPack pack)
+{
+    pack.Reset();
+    int spectator = GetClientOfUserId(pack.ReadCell());
+    
+    if (spectator == 0 || !IsClientInGame(spectator) || !IsPlayerAlive(spectator))
+        return Plugin_Stop;
+        
+    int health = pack.ReadCell();
+    int armor = pack.ReadCell();
+    int hasHelmet = pack.ReadCell();
+    
+    float vecPos[3], vecAng[3], vecVeloc[3];
+    vecPos[0] = pack.ReadFloat();
+    vecPos[1] = pack.ReadFloat();
+    vecPos[2] = pack.ReadFloat();
+    vecAng[0] = pack.ReadFloat();
+    vecAng[1] = pack.ReadFloat();
+    vecAng[2] = pack.ReadFloat();
+    vecVeloc[0] = pack.ReadFloat();
+    vecVeloc[1] = pack.ReadFloat();
+    vecVeloc[2] = pack.ReadFloat();
+    
+    SetEntityHealth(spectator, health);
+    SetEntProp(spectator, Prop_Send, "m_ArmorValue", armor);
+    SetEntProp(spectator, Prop_Send, "m_bHasHelmet", hasHelmet);
+    TeleportEntity(spectator, vecPos, vecAng, vecVeloc);
+    
+    for (int i = 0; i < 5; i++)
+    {
+        int wep = GetPlayerWeaponSlot(spectator, i);
+        while (wep != -1)
+        {
+            RemovePlayerItem(spectator, wep);
+            AcceptEntityInput(wep, "Kill");
+            wep = GetPlayerWeaponSlot(spectator, i);
+        }
+    }
+    
+    int weaponCount = pack.ReadCell();
+    char weaponName[64];
+    for (int i = 0; i < weaponCount; i++)
+    {
+        pack.ReadString(weaponName, sizeof(weaponName));
+        int clip1 = pack.ReadCell();
+        int ammoType = pack.ReadCell();
+        int reserve = pack.ReadCell();
+        
+        int newWep = GivePlayerItem(spectator, weaponName);
+        if (newWep != -1)
+        {
+            if (clip1 != -1)
+                SetEntProp(newWep, Prop_Send, "m_iClip1", clip1);
+                
+            if (ammoType != -1 && reserve != -1)
+                SetEntProp(spectator, Prop_Send, "m_iAmmo", reserve, _, ammoType);
+        }
+    }
+    
+    return Plugin_Stop;
 }
