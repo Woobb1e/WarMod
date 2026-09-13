@@ -25,6 +25,7 @@ int g_iLastChoose = 0;
 
 bool g_bCaptainsModeActive = false;
 bool g_bCaptainsChosen = false;
+bool g_bCaptainsPlayed = false;
 int g_iAutoSelectCountdown = -1;
 
 Menu g_hMenu = null;
@@ -68,20 +69,29 @@ public void OnAllPluginsLoaded()
         g_cvActive.AddChangeHook(OnConVarChanged);
     if (g_cvMinReady != null)
         g_cvMinReady.AddChangeHook(OnConVarChanged);
+        
+    g_cvCaptainsMod.AddChangeHook(OnConVarChanged);
 }
 
 public void OnConVarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
+    if (convar == g_cvCaptainsMod && !g_cvCaptainsMod.BoolValue)
+    {
+        Captains_ResetState();
+        g_bCaptainsPlayed = false;
+    }
     CheckCaptainActivation();
 }
 
 public void OnMapStart()
 {
+    g_bCaptainsPlayed = false;
     Captains_ResetState();
 }
 
 public void OnMapEnd()
 {
+    g_bCaptainsPlayed = false;
     Captains_ResetState();
 }
 
@@ -116,6 +126,9 @@ public void OnClientPutInServer(int client)
 void CheckCaptainActivation()
 {
     if (!g_cvCaptainsMod.BoolValue)
+        return;
+        
+    if (g_bCaptainsPlayed)
         return;
         
     if (g_cvActive != null && !g_cvActive.BoolValue)
@@ -365,6 +378,8 @@ void StripAndGiveKnife(int client)
         {
             EquipPlayerWeapon(client, knife);
         }
+        
+        SetEntProp(client, Prop_Send, "m_iAccount", 0);
     }
 }
 
@@ -683,7 +698,8 @@ public int Handler_ReadyMenu(Menu menu, MenuAction action, int param1, int param
 public int OnResetMatch()
 {
     Captains_ResetState();
-    CreateTimer(2.0, Timer_CheckActivation);
+    if (!g_bCaptainsPlayed)
+        CreateTimer(2.0, Timer_CheckActivation);
     return 0;
 }
 
@@ -696,12 +712,14 @@ public int OnEndMatch()
 public int Warmod_OnWarmup()
 {
     Captains_ResetState();
-    CreateTimer(2.0, Timer_CheckActivation);
+    if (!g_bCaptainsPlayed)
+        CreateTimer(2.0, Timer_CheckActivation);
     return 0;
 }
 
 public int Warmod_OnMatchCancelled()
 {
+    g_bCaptainsPlayed = false;
     Captains_ResetState();
     CreateTimer(2.0, Timer_CheckActivation);
     return 0;
@@ -785,6 +803,7 @@ public int Warmod_OnLiveStarting()
 
 void Captains_OnMatchStart()
 {
+    g_bCaptainsPlayed = true;
     g_bCaptainsModeActive = false;
     g_bCaptainsChosen = false;
     if (g_hReadyTimer != null)
