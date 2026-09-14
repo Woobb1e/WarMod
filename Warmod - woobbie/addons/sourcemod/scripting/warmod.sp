@@ -2214,21 +2214,27 @@ public Event_Player_Team(Handle:event, const String:name[], bool:dontBroadcast)
 		{
 			CreateTimer(3.0, Timer_StartShowingStatus, _, TIMER_FLAG_NO_MAPCHANGE);
 
+			if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
+			{
+				SetEntProp(client, Prop_Send, "m_iClass", GetRandomInt(1, 4));
+				ShowVGUIPanel(client, "class_ter", INVALID_HANDLE, false);
+				ShowVGUIPanel(client, "class_ct", INVALID_HANDLE, false);
+			}
+			
 			if (!IsFakeClient(client) && old_team > 1 && old_team != new_team)
 			{
-				g_bWaitingForClass[client] = true;
+				g_bWaitingForClass[client] = false;
 				StopJoinRespawn(client);
-				if (HasEntProp(client, Prop_Send, "m_iClass"))
-				{
-					SetEntProp(client, Prop_Send, "m_iClass", 0);
-				}
 				if (IsPlayerAlive(client))
 				{
 					ForcePlayerSuicide(client);
 				}
 			}
 
-			if (!g_bWaitingForClass[client] && GetConVarBool(g_h_warmup_respawn)) 			{ 				StartJoinRespawn(client); 			}
+			if (!g_bWaitingForClass[client] && GetConVarBool(g_h_warmup_respawn)) 
+			{ 				
+				StartJoinRespawn(client); 
+			}
 		}
 	}
 }
