@@ -2117,7 +2117,7 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 			CreateTimer(6.0, SetSpecTimer, victim, TIMER_FLAG_NO_MAPCHANGE);
 		}
 	}
-	else if (GetConVarBool(g_h_warmup_respawn))
+	else if (GetConVarBool(g_h_warmup_respawn) && !g_match && !g_t_knife)
 	{
 		if (!g_bWaitingForClass[victim])
 		{
