@@ -17,18 +17,7 @@
 	{
 		"en"		"The Counter-Terrorist Captain is already in this team!"
 	}
-	"SelectTeam"
-	{
-		"en"		"Select a team for yourself"
-	}
-	"Counter-Terrorists force"
-	{
-		"en"		"Counter-Terrorists"
-	}
-	"Terrorists force"
-	{
-		"en"		"Terrorists"
-	}
+
 	"Competitor left the game"
 	{
 		"en"		"Your competitor left the game!"
@@ -58,5 +47,37 @@
 	"ReadyMenu_Decline"
 	{
 		"en"		"Decline / Not yet"
+	}
+	"Cannot change team"
+	{
+		"en"		"You cannot change teams during the picking phase!"
+	}
+	"Knife Vote Title"
+	{
+		"en"		"Your team won the Knife Round!\nSelect your starting side:"
+	}
+	"Knife Vote Stay"
+	{
+		"en"		"Stay on Current Team"
+	}
+	"Knife Vote Swap"
+	{
+		"en"		"Swap Teams"
+	}
+	"Knife Vote Waiting"
+	{
+		"en"		"The knife round is over! Waiting for the winning captain to choose sides..."
+	}
+	"Knife Vote Swap Chosen"
+	{
+		"en"		"The winning team voted to SWAP teams!"
+	}
+	"Knife Vote Stay Chosen"
+	{
+		"en"		"The winning team voted to STAY on their current side!"
+	}
+	"Knife Vote Live"
+	{
+		"en"		"The match is now going LIVE!"
 	}
 }
