@@ -8,7 +8,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.0.0"
+#define PLUGIN_VERSION "1.2"
 #define PREFIX "\x04<\x01WarMod\x04>\x01"
 
 ConVar g_cvCaptainsMod;
@@ -28,13 +28,13 @@ bool g_bCaptainsChosen = false;
 bool g_bCaptainsPlayed = false;
 int g_iAutoSelectCountdown = -1;
 
-Menu g_hMenu = null;
+
 bool g_bPlayerReady[MAXPLAYERS + 1];
 Handle g_hReadyTimer = null;
 
 public Plugin myinfo = {
     name        = "WarMod Manager - Captains",
-    author      = "FrozDark | @kam.mouh (Ported)",
+    author      = "@kam.mouh (Rewritten, Upgrade)",
     description = "Provides captain system for WarMod",
     version     = PLUGIN_VERSION,
     url         = "https://github.com/kam19m"
@@ -59,6 +59,10 @@ public void OnPluginStart()
     HookEvent("player_spawn", Event_PlayerSpawn);
     HookEvent("player_death", Event_PlayerDeath);
     HookEvent("player_team", Event_PlayerTeam, EventHookMode_Pre);
+    HookEvent("round_start", Event_RoundStart, EventHookMode_PostNoCopy);
+    
+    AddGameLogHook(OnGameLog);
+    AddCommandListener(Command_JoinClass, "joinclass");
     
     CreateTimer(1.0, Timer_EverySecond, _, TIMER_REPEAT);
 }
@@ -109,10 +113,12 @@ void Captains_ResetState()
     g_bCaptainsChosen = false;
     g_bCaptainsModeActive = false;
     
-    if (g_hMenu != null)
+    for (int i = 1; i <= MaxClients; i++)
     {
-        delete g_hMenu;
-        g_hMenu = null;
+        if (IsClientInGame(i) && !IsFakeClient(i))
+        {
+            CancelClientMenu(i);
+        }
     }
     if (g_hReadyTimer != null)
     {
@@ -140,7 +146,7 @@ void CheckCaptainActivation()
     if (!g_bCaptainsModeActive && !g_bCaptainsChosen)
     {
         int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
-        if (GetClientCount(true) >= minReady)
+        if (GetRealClientCount() >= minReady)
         {
             PrintToChatAll("%s %T", PREFIX, "One per team", LANG_SERVER);
             g_bCaptainsModeActive = true;
@@ -159,7 +165,7 @@ void CheckCaptainActivation()
 
 public void OnClientDisconnect(int client)
 {
-    if (g_bCaptainsModeActive && !g_bCaptainsChosen)
+    if ((g_bCaptainsModeActive && !g_bCaptainsChosen) || (g_bCaptainsChosen && !g_bCaptainsPlayed && g_iWinner != 0 && g_iLoser != 0))
     {
         if (g_iWinner == client || g_iLoser == client)
         {
@@ -203,8 +209,7 @@ public Action Timer_EverySecond(Handle timer)
                 int target = Captains_GetRandomSpectator();
                 if (target > 0)
                 {
-                    CS_SwitchTeam(target, 2);
-                    CS_RespawnPlayer(target);
+                    ForcePlayerTeamAndSpawn(target, 2);
                     g_iCaptainT = target;
                 }
             }
@@ -213,8 +218,7 @@ public Action Timer_EverySecond(Handle timer)
                 int target = Captains_GetRandomSpectator();
                 if (target > 0)
                 {
-                    CS_SwitchTeam(target, 3);
-                    CS_RespawnPlayer(target);
+                    ForcePlayerTeamAndSpawn(target, 3);
                     g_iCaptainCT = target;
                 }
             }
@@ -224,6 +228,7 @@ public Action Timer_EverySecond(Handle timer)
             PrintCenterTextAll("%T", "Autoselecting", LANG_SERVER, g_iAutoSelectCountdown);
         }
     }
+    
     return Plugin_Continue;
 }
 
@@ -248,8 +253,17 @@ int Captains_GetRandomSpectator()
 
 public Action Command_JoinTeam(int client, const char[] command, int args)
 {
-    if (!g_cvCaptainsMod.BoolValue || !g_bCaptainsModeActive || !IsClientInGame(client))
+    if (!g_cvCaptainsMod.BoolValue || !IsClientInGame(client))
         return Plugin_Continue;
+        
+    if (!g_bCaptainsModeActive && !(g_bCaptainsChosen && !g_bCaptainsPlayed))
+        return Plugin_Continue;
+        
+    if ((g_iWinner != 0 || g_iLoser != 0) && (client == g_iCaptainT || client == g_iCaptainCT))
+    {
+        PrintToChat(client, "%s %T", PREFIX, "Cannot change team", client);
+        return Plugin_Handled;
+    }
         
     char sTeam[4];
     GetCmdArg(1, sTeam, sizeof(sTeam));
@@ -292,6 +306,17 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
     return Plugin_Continue;
 }
 
+public Action Command_JoinClass(int client, const char[] command, int args)
+{
+    if (g_cvCaptainsMod.BoolValue && g_bCaptainsModeActive)
+    {
+        ShowVGUIPanel(client, "class_ter", INVALID_HANDLE, false);
+        ShowVGUIPanel(client, "class_ct", INVALID_HANDLE, false);
+        return Plugin_Handled;
+    }
+    return Plugin_Continue;
+}
+
 public Action Command_Buy(int client, const char[] command, int args)
 {
     if (g_cvCaptainsMod.BoolValue && g_bCaptainsModeActive && !g_bCaptainsChosen)
@@ -299,6 +324,21 @@ public Action Command_Buy(int client, const char[] command, int args)
         return Plugin_Handled;
     }
     return Plugin_Continue;
+}
+
+public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
+{
+    if (g_bCaptainsModeActive || (g_bCaptainsChosen && !g_bCaptainsPlayed))
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && GetClientTeam(i) > 1 && !IsPlayerAlive(i))
+            {
+                SetEntProp(i, Prop_Send, "m_iClass", GetRandomInt(1, 4));
+                CS_RespawnPlayer(i);
+            }
+        }
+    }
 }
 
 public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
@@ -323,6 +363,9 @@ public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcas
         if (g_iCaptainT == 0)
         {
             g_iCaptainT = client;
+            SetEntProp(client, Prop_Send, "m_iClass", GetRandomInt(1, 4));
+            CS_RespawnPlayer(client);
+            
             if (g_iCaptainCT != 0)
             {
                 g_iAutoSelectCountdown = -1;
@@ -335,6 +378,9 @@ public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcas
         if (g_iCaptainCT == 0)
         {
             g_iCaptainCT = client;
+            SetEntProp(client, Prop_Send, "m_iClass", GetRandomInt(1, 4));
+            CS_RespawnPlayer(client);
+            
             if (g_iCaptainT != 0)
             {
                 g_iAutoSelectCountdown = -1;
@@ -344,19 +390,11 @@ public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcas
     }
     else
     {
-        if (g_iCaptainT == client)
+        if (g_iCaptainT == client || g_iCaptainCT == client)
         {
-            g_iCaptainT = 0;
-            if (g_bCaptainsModeActive || g_bCaptainsChosen)
-            {
-                g_bCaptainsModeActive = true;
-                g_bCaptainsChosen = false;
-                g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
-            }
-        }
-        else if (g_iCaptainCT == client)
-        {
-            g_iCaptainCT = 0;
+            if (g_iCaptainT == client) g_iCaptainT = 0;
+            if (g_iCaptainCT == client) g_iCaptainCT = 0;
+            
             if (g_bCaptainsModeActive || g_bCaptainsChosen)
             {
                 g_bCaptainsModeActive = true;
@@ -376,6 +414,8 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
         if (client == g_iCaptainT || client == g_iCaptainCT)
         {
             StripAndGiveKnife(client);
+            CreateTimer(0.1, Timer_ForceMoneyZero, GetClientUserId(client));
+            CreateTimer(0.5, Timer_ForceMoneyZero, GetClientUserId(client));
         }
     }
 }
@@ -393,15 +433,7 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         g_iWinner = attacker;
         g_iLoser = client;
         
-        int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
-        if (minReady < 3)
-        {
-            Captains_SendAskTeamMenu(g_iWinner);
-        }
-        else
-        {
-            DisplayPlayersToClient(g_iWinner);
-        }
+        DisplayPlayersToClient(g_iWinner);
     }
 }
 
@@ -433,56 +465,6 @@ void StripAndGiveKnife(int client)
     }
 }
 
-void Captains_SendAskTeamMenu(int client)
-{
-    Menu menu = new Menu(Handler_SelectTeam);
-    char buffer[128];
-    Format(buffer, sizeof(buffer), "%T", "SelectTeam", client);
-    menu.SetTitle(buffer);
-    
-    Format(buffer, sizeof(buffer), "%T", "Counter-Terrorists force", client);
-    menu.AddItem("ct", buffer);
-    Format(buffer, sizeof(buffer), "%T", "Terrorists force", client);
-    menu.AddItem("t", buffer);
-    
-    menu.Display(client, MENU_TIME_FOREVER);
-}
-
-public int Handler_SelectTeam(Menu menu, MenuAction action, int param1, int param2)
-{
-    if (action == MenuAction_Select)
-    {
-        if (g_iLoser == 0 || !IsClientInGame(g_iLoser))
-        {
-            PrintToChat(param1, "%s %T", PREFIX, "Competitor left the game", param1);
-            return 0;
-        }
-        
-        char info[32];
-        menu.GetItem(param2, info, sizeof(info));
-        
-        if (StrEqual(info, "ct"))
-        {
-            CS_SwitchTeam(g_iWinner, 3);
-            CS_SwitchTeam(g_iLoser, 2);
-        }
-        else
-        {
-            CS_SwitchTeam(g_iWinner, 2);
-            CS_SwitchTeam(g_iLoser, 3);
-        }
-        
-        g_bCaptainsModeActive = false;
-        g_bCaptainsChosen = true;
-        StartReadyTimer();
-    }
-    else if (action == MenuAction_End)
-    {
-        delete menu;
-    }
-    return 0;
-}
-
 void DisplayPlayersToClient(int client)
 {
     if (client == 0 || !IsClientInGame(client))
@@ -490,25 +472,18 @@ void DisplayPlayersToClient(int client)
         
     g_iLastChoose = client;
     
-    if (g_hMenu != null)
-    {
-        delete g_hMenu;
-        g_hMenu = null;
-    }
+    Menu menu = new Menu(Handler_SelectPlayer);
+    menu.SetTitle("%T\n ", "SelectPlayer", client);
+    menu.ExitButton = false;
     
-    g_hMenu = new Menu(Handler_SelectPlayer);
-    g_hMenu.SetTitle("%T\n ", "SelectPlayer", client);
-    g_hMenu.ExitButton = false;
-    
-    int count = FillMenuBySpectators(g_hMenu, client);
+    int count = FillMenuBySpectators(menu, client);
     
     int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
     int inGameCount = GetClientCountTeam(2) + GetClientCountTeam(3);
     
     if (count == 0 || inGameCount >= minReady)
     {
-        delete g_hMenu;
-        g_hMenu = null;
+        delete menu;
         
         if (inGameCount < minReady)
         {
@@ -524,7 +499,7 @@ void DisplayPlayersToClient(int client)
         return;
     }
     
-    g_hMenu.Display(client, 4);
+    menu.Display(client, 4);
     CreateTimer(4.0, Timer_ReopenMenu, GetClientUserId(client));
 }
 
@@ -565,6 +540,7 @@ void Captains_ResumePicking()
     }
     
     g_bCaptainsChosen = false;
+    g_bCaptainsModeActive = true;
     
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -610,25 +586,18 @@ public int Handler_SelectPlayer(Menu menu, MenuAction action, int param1, int pa
             int t_count = GetClientCountTeam(2);
             int ct_count = GetClientCountTeam(3);
             if (t_count > ct_count)
-                CS_SwitchTeam(target, 3);
+                ForcePlayerTeamAndSpawn(target, 3);
             else
-                CS_SwitchTeam(target, 2);
+                ForcePlayerTeamAndSpawn(target, 2);
                 
             g_bCaptainsModeActive = false;
             g_bCaptainsChosen = true;
             
             StartReadyTimer();
-            
-            if (g_hMenu != null)
-            {
-                delete g_hMenu;
-                g_hMenu = null;
-            }
         }
     }
     else if (action == MenuAction_End)
     {
-        g_hMenu = null;
         delete menu;
     }
     return 0;
@@ -648,7 +617,7 @@ void Captains_CheckTeams(int chooser, int target)
             DisplayPlayersToClient(g_iLoser);
             return;
         }
-        CS_SwitchTeam(target, winner_team);
+        ForcePlayerTeamAndSpawn(target, winner_team);
         winner_count++;
         
         if (looser_count < winner_count)
@@ -656,14 +625,14 @@ void Captains_CheckTeams(int chooser, int target)
         else
             DisplayPlayersToClient(g_iWinner);
     }
-    else
+    else if (g_iLoser == chooser)
     {
         if (looser_count >= winner_count)
         {
             DisplayPlayersToClient(g_iWinner);
             return;
         }
-        CS_SwitchTeam(target, looser_team);
+        ForcePlayerTeamAndSpawn(target, looser_team);
         looser_count++;
         
         if (looser_count < winner_count)
@@ -678,8 +647,21 @@ int GetClientCountTeam(int team)
     int count = 0;
     for (int i = 1; i <= MaxClients; i++)
     {
-        if (IsClientInGame(i) && GetClientTeam(i) == team)
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) == team)
             count++;
+    }
+    return count;
+}
+
+int GetRealClientCount()
+{
+    int count = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i))
+        {
+            count++;
+        }
     }
     return count;
 }
@@ -880,4 +862,144 @@ void Captains_OnMatchStart()
         delete g_hReadyTimer;
         g_hReadyTimer = null;
     }
+}
+
+public Action OnGameLog(const char[] message)
+{
+    if (StrContains(message, "\"knife_win\"") != -1)
+    {
+        char tName[64], ctName[64];
+        ConVar cvT = FindConVar("wm_t");
+        ConVar cvCT = FindConVar("wm_ct");
+        
+        if (cvT != null) cvT.GetString(tName, sizeof(tName));
+        else strcopy(tName, sizeof(tName), "TERRORIST");
+        
+        if (cvCT != null) cvCT.GetString(ctName, sizeof(ctName));
+        else strcopy(ctName, sizeof(ctName), "Counter-Terrorist");
+        
+        int winnerTeam = 0;
+        if (StrContains(message, tName) != -1) winnerTeam = 2;
+        else if (StrContains(message, ctName) != -1) winnerTeam = 3;
+        
+        if (winnerTeam > 0)
+        {
+            TriggerKnifeVote(winnerTeam);
+        }
+    }
+    return Plugin_Continue;
+}
+
+void TriggerKnifeVote(int team)
+{
+    int captain = (team == 2) ? g_iCaptainT : g_iCaptainCT;
+    
+    if (captain == 0 || !IsClientInGame(captain))
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) == team)
+            {
+                captain = i;
+                break;
+            }
+        }
+    }
+    
+    if (captain > 0)
+    {
+        ShowVoteMenu(captain);
+    }
+    else
+    {
+        ForceLiveMatch();
+    }
+}
+
+void ShowVoteMenu(int client)
+{
+    Menu menu = new Menu(Handler_KnifeVote);
+    
+    char buffer[128];
+    Format(buffer, sizeof(buffer), "%T", "Knife Vote Title", client);
+    menu.SetTitle(buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "Knife Vote Stay", client);
+    menu.AddItem("stay", buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "Knife Vote Swap", client);
+    menu.AddItem("swap", buffer);
+    
+    menu.ExitButton = false;
+    menu.Display(client, MENU_TIME_FOREVER);
+    
+    PrintToChatAll("%s %T", PREFIX, "Knife Vote Waiting", LANG_SERVER);
+}
+
+public int Handler_KnifeVote(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_Select)
+    {
+        char info[32];
+        menu.GetItem(param2, info, sizeof(info));
+        
+        if (StrEqual(info, "swap"))
+        {
+            PrintToChatAll("%s %T", PREFIX, "Knife Vote Swap Chosen", LANG_SERVER);
+            ServerCommand("sm_swap");
+        }
+        else
+        {
+            PrintToChatAll("%s %T", PREFIX, "Knife Vote Stay Chosen", LANG_SERVER);
+        }
+        
+        CreateTimer(2.0, Timer_ForceLive);
+    }
+    else if (action == MenuAction_End)
+    {
+        delete menu;
+    }
+    return 0;
+}
+
+public Action Timer_ForceLive(Handle timer)
+{
+    ForceLiveMatch();
+    return Plugin_Stop;
+}
+
+void ForceLiveMatch()
+{
+    PrintToChatAll("%s %T", PREFIX, "Knife Vote Live", LANG_SERVER);
+    ServerCommand("sm_force_start");
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && GetClientTeam(i) > 1 && !IsFakeClient(i))
+        {
+            FakeClientCommand(i, "say /r");
+        }
+    }
+}
+
+void ForcePlayerTeamAndSpawn(int client, int team)
+{
+    if (client == 0 || !IsClientInGame(client)) return;
+    
+    SetEntProp(client, Prop_Send, "m_iClass", GetRandomInt(1, 4));
+    ShowVGUIPanel(client, "class_ter", INVALID_HANDLE, false);
+    ShowVGUIPanel(client, "class_ct", INVALID_HANDLE, false);
+    ShowVGUIPanel(client, "team", INVALID_HANDLE, false);
+    
+    CS_SwitchTeam(client, team);
+    CS_RespawnPlayer(client);
+}
+
+public Action Timer_ForceMoneyZero(Handle timer, int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client > 0 && IsClientInGame(client))
+    {
+        SetEntProp(client, Prop_Send, "m_iAccount", 0);
+    }
+    return Plugin_Handled;
 }
