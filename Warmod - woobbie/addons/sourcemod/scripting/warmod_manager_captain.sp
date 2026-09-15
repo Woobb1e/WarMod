@@ -30,6 +30,7 @@ bool g_bCaptainsModeActive = false;
 bool g_bCaptainsChosen = false;
 bool g_bCaptainsPlayed = false;
 bool g_bTeamKnifeRoundStarted = false;
+bool g_b1v1FightLive = false;
 int g_iAutoSelectCountdown = -1;
 
 
@@ -118,6 +119,7 @@ void Captains_ResetState()
     g_bCaptainsModeActive = false;
     g_bCaptainsPlayed = false;
     g_bTeamKnifeRoundStarted = false;
+    g_b1v1FightLive = false;
     
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -171,6 +173,8 @@ void CheckCaptainActivation()
 
 public void OnClientDisconnect(int client)
 {
+    g_bPlayerReady[client] = false;
+    
     if ((g_bCaptainsModeActive && !g_bCaptainsChosen) || (g_bCaptainsChosen && !g_bCaptainsPlayed && !g_bTeamKnifeRoundStarted && g_iWinner != 0 && g_iLoser != 0))
     {
         if (g_iWinner == client || g_iLoser == client)
@@ -390,6 +394,10 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 {
     if (g_bCaptainsChosen && !g_bCaptainsPlayed && g_bTeamKnifeRoundStarted)
     {
+        ConVar cvAutoKnife = FindConVar("wm_auto_knife");
+        if (cvAutoKnife != null && cvAutoKnife.BoolValue == false)
+            return;
+            
         CSRoundEndReason reason = view_as<CSRoundEndReason>(event.GetInt("reason"));
         
         if (reason == CSRoundEnd_CTWin || reason == CSRoundEnd_TerroristWin)
@@ -436,17 +444,13 @@ public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcas
             
             if (g_iCaptainCT != 0)
             {
-                g_iAutoSelectCountdown = -1;
-                ServerCommand("mp_restartgame 1");
+                Captains_Start1v1Fight();
                 
                 int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
                 int inGameCount = GetClientCountTeam(2) + GetClientCountTeam(3);
                 if (inGameCount >= minReady)
                 {
-                    g_bCaptainsModeActive = false;
-                    g_bCaptainsChosen = true;
-                    ServerCommand("wm_auto_ready 1");
-                    ServerCommand("ko3");
+                    Captains_StartMatchPhase();
                 }
             }
         }
@@ -461,17 +465,13 @@ public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcas
             
             if (g_iCaptainT != 0)
             {
-                g_iAutoSelectCountdown = -1;
-                ServerCommand("mp_restartgame 1");
+                Captains_Start1v1Fight();
                 
                 int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
                 int inGameCount = GetClientCountTeam(2) + GetClientCountTeam(3);
                 if (inGameCount >= minReady)
                 {
-                    g_bCaptainsModeActive = false;
-                    g_bCaptainsChosen = true;
-                    ServerCommand("wm_auto_ready 1");
-                    ServerCommand("ko3");
+                    Captains_StartMatchPhase();
                 }
             }
         }
@@ -543,6 +543,14 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
             StripAndGiveKnife(client);
             CreateTimer(0.1, Timer_ForceMoneyZero, GetClientUserId(client));
             CreateTimer(0.5, Timer_ForceMoneyZero, GetClientUserId(client));
+            
+            if (g_iCaptainT != 0 && g_iCaptainCT != 0 && IsPlayerAlive(g_iCaptainT) && IsPlayerAlive(g_iCaptainCT))
+            {
+                if (g_b1v1FightLive)
+                {
+                    CreateTimer(0.5, Timer_TeleportCaptains);
+                }
+            }
         }
     }
 }
@@ -598,7 +606,7 @@ void DisplayPlayersToClient(int client)
     if (client == 0 || !IsClientInGame(client))
         return;
         
-    g_iLastChoose = client;
+        g_iLastChoose = client;
     
     Menu menu = new Menu(Handler_SelectPlayer);
     menu.SetTitle("%T\n ", "SelectPlayer", client);
@@ -616,14 +624,14 @@ void DisplayPlayersToClient(int client)
         if (inGameCount < minReady)
         {
             PrintCenterTextAll("%t", "Not enough", minReady - inGameCount);
+            g_bCaptainsModeActive = false;
+            g_bCaptainsChosen = true;
         }
         else
         {
-            StartReadyTimer();
+            Captains_StartMatchPhase();
         }
         
-        g_bCaptainsModeActive = false;
-        g_bCaptainsChosen = true;
         return;
     }
     
@@ -718,11 +726,7 @@ public int Handler_SelectPlayer(Menu menu, MenuAction action, int param1, int pa
             else
                 ForcePlayerTeamAndSpawn(target, 2);
                 
-            g_bCaptainsModeActive = false;
-            g_bCaptainsChosen = true;
-            
-            ServerCommand("wm_auto_ready 1");
-            ServerCommand("ko3");
+            Captains_StartMatchPhase();
         }
     }
     else if (action == MenuAction_End)
@@ -803,6 +807,12 @@ public Action Command_TeamName(int client, int args)
     if (g_iCaptainT == 0 && g_iCaptainCT == 0)
     {
         CPrintToChat(client, "%s Captain mode was not used or captains are not set.", PREFIX);
+        return Plugin_Handled;
+    }
+
+    if (!g_bCaptainsPlayed)
+    {
+        CPrintToChat(client, "%s You can only change the team name after the match has officially started!", PREFIX);
         return Plugin_Handled;
     }
 
@@ -1153,4 +1163,88 @@ public Action Timer_ForceMoneyZero(Handle timer, int userid)
         SetEntProp(client, Prop_Send, "m_iAccount", 0);
     }
     return Plugin_Handled;
+}
+
+void Captains_StartMatchPhase()
+{
+    g_bCaptainsModeActive = false;
+    g_bCaptainsChosen = true;
+    
+    ConVar cvAutoKnife = FindConVar("wm_auto_knife");
+    if (cvAutoKnife != null && cvAutoKnife.BoolValue == false)
+    {
+        ServerCommand("wm_auto_ready 0");
+        StartReadyTimer();
+    }
+    else
+    {
+        ServerCommand("wm_auto_ready 1");
+        ServerCommand("ko3");
+    }
+}
+
+public bool TraceFilter_IgnorePlayers(int entity, int contentsMask, any data)
+{
+    return entity > MaxClients;
+}
+
+public Action Timer_TeleportCaptains(Handle timer)
+{
+    if (g_iCaptainT > 0 && g_iCaptainCT > 0 && IsClientInGame(g_iCaptainT) && IsClientInGame(g_iCaptainCT) && IsPlayerAlive(g_iCaptainT) && IsPlayerAlive(g_iCaptainCT))
+    {
+        float vStart[3], vEnd[3], vAngle[3];
+        GetClientAbsOrigin(g_iCaptainCT, vStart);
+        GetClientEyeAngles(g_iCaptainCT, vAngle);
+        vStart[2] += 10.0;
+        
+        float vDirs[4];
+        vDirs[0] = vAngle[1];
+        vDirs[1] = vAngle[1] + 180.0;
+        vDirs[2] = vAngle[1] + 90.0;
+        vDirs[3] = vAngle[1] - 90.0;
+        
+        float mins[3] = {-16.0, -16.0, 0.0};
+        float maxs[3] = {16.0, 16.0, 72.0};
+        
+        for (int i = 0; i < 4; i++)
+        {
+            vEnd[0] = vStart[0] + (250.0 * Cosine(DegToRad(vDirs[i])));
+            vEnd[1] = vStart[1] + (250.0 * Sine(DegToRad(vDirs[i])));
+            vEnd[2] = vStart[2];
+            
+            Handle trace = TR_TraceHullFilterEx(vStart, vEnd, mins, maxs, MASK_PLAYERSOLID, TraceFilter_IgnorePlayers);
+            bool bHit = TR_DidHit(trace);
+            delete trace;
+            
+            if (!bHit)
+            {
+                float angT[3];
+                angT[0] = 0.0;
+                angT[1] = vDirs[i] + 180.0;
+                angT[2] = 0.0;
+                
+                TeleportEntity(g_iCaptainT, vEnd, angT, NULL_VECTOR);
+                break;
+            }
+        }
+    }
+    return Plugin_Stop;
+}
+
+void Captains_Start1v1Fight()
+{
+    g_iAutoSelectCountdown = -1;
+    g_b1v1FightLive = false;
+    ServerCommand("mp_restartgame 1");
+    PrintCenterTextAll("1 VS 1 CAPTAINS FIGHT!");
+    CPrintToChatAll("%s {green}1 VS 1 CAPTAINS FIGHT!", PREFIX);
+    CreateTimer(1.5, Timer_SecondRestart1v1);
+}
+
+public Action Timer_SecondRestart1v1(Handle timer)
+{
+    g_b1v1FightLive = true;
+    ServerCommand("mp_restartgame 1");
+    PrintCenterTextAll("FIGHT!");
+    return Plugin_Stop;
 }
