@@ -44,10 +44,10 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 
 public void OnPluginStart()
 {
-	g_cvEnable = CreateConVar("wm_helper_enable", "1", "Enable/disable WarMod Manager Helper", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_cvEnable = CreateConVar("wm_helper_enable", "1", "Enable/disable WarMod Manager Helper", 0, true, 0.0, true, 1.0);
 
 	g_cvStatus     = FindConVar("wm_status");
-	g_cvTeamTarget = CreateConVar("wm_team_target", "1", "Helper authority: halftime/warmup team-join control - own-team class menu only, other team blocked during match breaks (1 = on, 0 = free switching)", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_cvTeamTarget = CreateConVar("wm_team_target", "1", "Helper authority: full match team lock - blocks team changes during live rounds and breaks (incl. spectator/auto-assign), opens the class menu on re-select during breaks/warmup (1 = on, 0 = free switching)", 0, true, 0.0, true, 1.0);
 	HookEvent("player_spawn", Event_PlayerSpawn, EventHookMode_Post);
 	HookEvent("player_team",  Event_PlayerTeam,  EventHookMode_Post);
 
@@ -263,7 +263,7 @@ public Action Timer_HalftimePushMenus(Handle timer)
 
 public Action Listener_JoinTeam(int client, const char[] command, int argc)
 {
-	if (!HelperEnabled() || g_bLive || !TeamTargetEnabled()
+	if (!HelperEnabled() || !TeamTargetEnabled()
 		|| client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
 	{
 		return Plugin_Continue;
@@ -282,36 +282,43 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 		int target_team = StringToInt(arg);
 		if (target_team == 0)
 		{
-			if (StrEqual(arg, "t", false) || StrEqual(arg, "terrorist", false))
+			if (StrEqual(arg, "t", false) || StrEqual(arg, "terrorist", false) || StrEqual(arg, "2"))
 			{
 				target_team = CS_TEAM_T;
 			}
-			else if (StrEqual(arg, "ct", false) || StrEqual(arg, "counter-terrorist", false))
+			else if (StrEqual(arg, "ct", false) || StrEqual(arg, "counter-terrorist", false) || StrEqual(arg, "3"))
 			{
 				target_team = CS_TEAM_CT;
 			}
 		}
 
-		if (g_bMatchLive && !g_bLive)
+		// When a competitive match is in progress (Live round OR Halftime/Breaks)
+		if (g_bMatchLive)
 		{
-
-			if (target_team != current_team)
+			// Block switching to opponent team, spectators or auto-assign (0 / 1 / 5)
+			if (target_team != current_team && (target_team == CS_TEAM_T || target_team == CS_TEAM_CT || target_team == 1 || target_team == 0 || target_team == 5))
 			{
-				if (target_team == CS_TEAM_T || target_team == CS_TEAM_CT)
-				{
-					PrintToChat(client, "\x04<\x01WarMod\x04>\x01  You cannot change teams during the match.");
-				}
+				PrintToChat(client, "\x04<\x01WarMod\x04>\x01  You cannot change teams during the match.");
 				return Plugin_Handled;
 			}
 
-			DisplayClassMenuSafe(client);
-			return Plugin_Handled;
+			// Re-selecting current team
+			if (target_team == current_team)
+			{
+				if (!g_bLive)
+				{
+					DisplayClassMenuSafe(client);
+				}
+				return Plugin_Handled;
+			}
 		}
-
-		if (target_team == current_team)
+		else // Warmup mode
 		{
-			DisplayClassMenuSafe(client);
-			return Plugin_Handled;
+			if (target_team == current_team)
+			{
+				DisplayClassMenuSafe(client);
+				return Plugin_Handled;
+			}
 		}
 	}
 
@@ -328,23 +335,10 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 	if (g_bWaitingForClass[client])
 	{
 		g_bWaitingForClass[client] = false;
-		
-		if (!g_bLive && !IsPlayerAlive(client) && GetClientTeam(client) > 1)
-		{
-			CreateTimer(0.1, Timer_RespawnClient, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
-		}
+		// Respawn authority belongs to warmod.sp (Timer_WarmupRespawn);
+		// helper strictly recovers the VGUI class menu. No respawn here.
 	}
 	return Plugin_Continue;
-}
-
-public Action Timer_RespawnClient(Handle timer, int userid)
-{
-	int client = GetClientOfUserId(userid);
-	if (client > 0 && IsClientInGame(client) && !g_bLive && !IsPlayerAlive(client) && GetClientTeam(client) > 1)
-	{
-		CS_RespawnPlayer(client);
-	}
-	return Plugin_Stop;
 }
 
 // Safe Display Engine
