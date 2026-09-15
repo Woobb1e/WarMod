@@ -606,7 +606,7 @@ void DisplayPlayersToClient(int client)
     if (client == 0 || !IsClientInGame(client))
         return;
         
-        g_iLastChoose = client;
+    g_iLastChoose = client;
     
     Menu menu = new Menu(Handler_SelectPlayer);
     menu.SetTitle("%T\n ", "SelectPlayer", client);
