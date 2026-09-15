@@ -42,11 +42,11 @@
 	}
 	"ReadyMenu_Accept"
 	{
-		"en"		"Accept / Ready"
+		"en"		"Accept"
 	}
 	"ReadyMenu_Decline"
 	{
-		"en"		"Decline / Not yet"
+		"en"		"Decline"
 	}
 	"Cannot change team"
 	{
