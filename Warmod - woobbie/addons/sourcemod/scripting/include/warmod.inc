@@ -393,14 +393,14 @@ stock CS_StripButKnife(client, bool:equip=true)
 	new item_index;
 	for (new i = 0; i < 5; i++)
 	{
-		if (i == 2)
+		if (i == 2 || i == 4)
 		{
 			continue;
 		}
-		if ((item_index = GetPlayerWeaponSlot(client, i)) != -1)
+		while ((item_index = GetPlayerWeaponSlot(client, i)) != -1)
 		{
 			RemovePlayerItem(client, item_index);
-			AcceptEntityInput(item_index, "Kill");
+			RemoveEdict(item_index);
 		}
 	}
 	
