@@ -54,15 +54,20 @@
 	}
 	"Knife Vote Title"
 	{
-		"en"		"Your team won the Knife Round!\nSelect your starting side:"
+		"en"		"Select Starting Team:"
 	}
-	"Knife Vote Stay"
+	"Knife Vote Option T"
 	{
-		"en"		"Stay on Current Team"
+		"en"		"Terrorist"
 	}
-	"Knife Vote Swap"
+	"Knife Vote Option CT"
 	{
-		"en"		"Swap Teams"
+		"en"		"Counter-Terrorist"
+	}
+	"Captain Choosing"
+	{
+		"#format"	"{1:N}"
+		"en"		"{1} is choosing the starting side..."
 	}
 	"Knife Vote Waiting"
 	{
