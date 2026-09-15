@@ -22,6 +22,11 @@ int     g_iRounds;
 
 char    g_sConfigPath[PLATFORM_MAX_PATH];
 
+// Cached handles for the warmod core cvars this plugin maintains.
+ConVar  g_cvMaxPlayers = null;
+ConVar  g_cvMinReady = null;
+ConVar  g_cvMatchConfig = null;
+
 native bool Warmod_SetReadySystem(bool enable);
 native void Warmod_LaunchWarmup();
 native void Warmod_ApplyWarmupSettings();
@@ -64,7 +69,7 @@ public void OnPluginStart() {
 
 public void OnMapStart() {
     load_settings();
-    apply_menu_settings(false);
+    apply_menu_settings();
 }
 
 public void OnHalfTime() {
@@ -76,7 +81,7 @@ public void OnLiveOn3() {
 }
 
 public void Warmod_OnWarmup() {
-    apply_menu_settings(false);
+    apply_menu_settings();
     RequestReassert(1.5);
 
     if (can_control_warmod())
@@ -98,7 +103,7 @@ public void OnEndMatch() {
 }
 
 public Action Timer_ReassertSettings(Handle timer) {
-    apply_menu_settings(false);
+    apply_menu_settings();
     return Plugin_Stop;
 }
 
@@ -106,7 +111,7 @@ void RequestReassert(float delay = 1.0) {
     CreateTimer(delay, Timer_ReassertSettings, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
-void apply_menu_settings(bool execRuleset = false);
+void apply_menu_settings();
 
 public Action cmd_warmix(int client, int args) {
     if (!is_valid_client(client)) {
@@ -217,22 +222,17 @@ public int main_menu_handler(Menu menu, MenuAction action, int param1, int param
         return Plugin_Stop;
     }
 
-    char sConfigFile[64];
     int iRounds = 0;
     int iPlayers = 0;
 
     if (g_iRounds == ROUNDS_15) {
         iRounds = 15;
-        Format(sConfigFile, sizeof(sConfigFile), "warmod/ruleset_mr15.cfg");
     } else if (g_iRounds == ROUNDS_12) {
         iRounds = 12;
-        Format(sConfigFile, sizeof(sConfigFile), "warmod/ruleset_mr12.cfg");
     } else if (g_iRounds == ROUNDS_9) {
         iRounds = 9;
-        Format(sConfigFile, sizeof(sConfigFile), "warmod/ruleset_mr9.cfg");
     } else {
         iRounds = 6;
-        Format(sConfigFile, sizeof(sConfigFile), "warmod/ruleset_mr6.cfg");
     }
 
     if (g_iDiscipline == DISC_5V5)
@@ -242,16 +242,15 @@ public int main_menu_handler(Menu menu, MenuAction action, int param1, int param
     else
         iPlayers = 2;
 
-    // Exec FIRST, then apply menu authority
-
-    ServerCommand("exec %s", sConfigFile);
+    // Match rulesets are NOT executed during warmup - wm_match_config is
+    // set by apply_menu_settings() and warmod.sp execs it at Live on 3.
 
     if (can_control_warmod())
     {
         Warmod_ApplyWarmupSettings();
     }
 
-    apply_menu_settings(false);
+    apply_menu_settings();
     ServerCommand("wm_max_rounds %d", iRounds);
 
     RequestReassert(1.5);
@@ -287,18 +286,40 @@ bool can_control_warmod()
     return (GetFeatureStatus(FeatureType_Native, "Warmod_SetReadySystem") == FeatureStatus_Available);
 }
 
-void apply_menu_settings(bool execRuleset = false) {
+void apply_menu_settings() {
     int iPlayers = (g_iDiscipline == DISC_5V5) ? 10 : ((g_iDiscipline == DISC_2V2) ? 4 : 2);
     int iRnd = (g_iRounds == ROUNDS_15) ? 15 : (g_iRounds == ROUNDS_12) ? 12 : (g_iRounds == ROUNDS_9) ? 9 : 6;
 
-    if (execRuleset) {
+    // Resolve core cvar handles lazily (load order vs. the warmod core
+    // is not guaranteed) and write them ONLY when the value actually
+    // differs - avoids redundant cvar sets and FCVAR_NOTIFY
+    // re-broadcasts on every map start / match transition.
+    char sMatchConfig[64];
+    Format(sMatchConfig, sizeof(sMatchConfig), "warmod/ruleset_mr%d.cfg", iRnd);
 
-        ServerCommand("exec \"warmod/ruleset_mr%d.cfg\"", iRnd);
+    if (g_cvMaxPlayers == null) {
+        g_cvMaxPlayers = FindConVar("wm_max_players");
+    }
+    if (g_cvMinReady == null) {
+        g_cvMinReady = FindConVar("wm_min_ready");
+    }
+    if (g_cvMatchConfig == null) {
+        g_cvMatchConfig = FindConVar("wm_match_config");
     }
 
-    ServerCommand("wm_max_players %d", iPlayers);
-    ServerCommand("wm_min_ready %d", iPlayers);
-    ServerCommand("wm_match_config \"warmod/ruleset_mr%d.cfg\"", iRnd);
+    if (g_cvMaxPlayers != null && g_cvMaxPlayers.IntValue != iPlayers) {
+        g_cvMaxPlayers.IntValue = iPlayers;
+    }
+    if (g_cvMinReady != null && g_cvMinReady.IntValue != iPlayers) {
+        g_cvMinReady.IntValue = iPlayers;
+    }
+    if (g_cvMatchConfig != null) {
+        char sCurrent[64];
+        g_cvMatchConfig.GetString(sCurrent, sizeof(sCurrent));
+        if (!StrEqual(sCurrent, sMatchConfig, false)) {
+            g_cvMatchConfig.SetString(sMatchConfig);
+        }
+    }
 }
 
 void build_config_path() {
@@ -365,7 +386,7 @@ public Action cmd_admin_mode(int client, int args) {
 
     g_iMode = iValue;
     save_settings();
-    apply_menu_settings(false);
+    apply_menu_settings();
     ReplyToCommand(client, "[WarMod Manager] Mode set to %s (saved).", (iValue == MODE_WARMOD) ? "WarMod" : "Mix");
     return Plugin_Handled;
 }
@@ -388,7 +409,7 @@ public Action cmd_admin_discipline(int client, int args) {
     g_iDiscipline = iValue;
 
     save_settings();
-    apply_menu_settings(false);
+    apply_menu_settings();
     int iPlayers = (g_iDiscipline == DISC_5V5) ? 10 : ((g_iDiscipline == DISC_2V2) ? 4 : 2);
     ReplyToCommand(client, "[WarMod Manager] Discipline set to %dv%d (saved).", iPlayers / 2, iPlayers / 2);
     return Plugin_Handled;
@@ -411,7 +432,7 @@ public Action cmd_admin_rounds(int client, int args) {
 
     g_iRounds = iValue;
     save_settings();
-    apply_menu_settings(true);
+    apply_menu_settings();
 
     int iRnd = (iValue == ROUNDS_15) ? 15 : (iValue == ROUNDS_12) ? 12 : (iValue == ROUNDS_9) ? 9 : 6;
     ReplyToCommand(client, "[WarMod Manager] Rounds set to MR%d (saved).", iRnd);
@@ -420,7 +441,7 @@ public Action cmd_admin_rounds(int client, int args) {
 
 public Action cmd_reload_config(int client, int args) {
     load_settings();
-    apply_menu_settings(false);
+    apply_menu_settings();
     ReplyToCommand(client, "[WarMod Manager] Settings reloaded from config file.");
     return Plugin_Handled;
 }
