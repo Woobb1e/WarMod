@@ -22,6 +22,7 @@ new g_overtime_count = 0;
 new g_i_ragdolls = -1;
 new g_i_account = -1;
 new g_i_frags = -1;
+new g_i_deaths = -1;
 new g_iCountdown = 5;
 
 /* miscellaneous */
@@ -76,7 +77,6 @@ new Handle:g_h_stats_trace_enabled = INVALID_HANDLE;
 new Handle:g_h_stats_trace_delay = INVALID_HANDLE;
 new Handle:g_h_rcon_only = INVALID_HANDLE;
 new Handle:g_h_global_chat = INVALID_HANDLE;
-new Handle:g_h_locked = INVALID_HANDLE;
 new Handle:g_h_min_ready = INVALID_HANDLE;
 new Handle:g_h_max_players = INVALID_HANDLE;
 new Handle:g_h_match_config = INVALID_HANDLE;
@@ -118,12 +118,12 @@ new Handle:g_h_play_out = INVALID_HANDLE;
 new Handle:g_h_damage = INVALID_HANDLE;
 new Handle:g_h_remove_hint_text = INVALID_HANDLE;
 new Handle:g_h_remove_gren_sound = INVALID_HANDLE;
+new Handle:g_h_cvar_hide = INVALID_HANDLE;
 new Handle:g_h_body_delay = INVALID_HANDLE;
 new Handle:g_h_body_remove = INVALID_HANDLE;
 new Handle:g_h_deathcam_remove = INVALID_HANDLE;
 new Handle:g_h_deathcam_delay = INVALID_HANDLE;
 new Handle:g_h_warmup_respawn = INVALID_HANDLE;
-new Handle:g_h_join_respawn_wait = INVALID_HANDLE;
 new Handle:g_h_modifiers = INVALID_HANDLE;
 new Handle:g_h_status = INVALID_HANDLE;
 new Handle:g_h_upload_results = INVALID_HANDLE;
@@ -162,9 +162,9 @@ new bool:g_t_knife = true;
 new bool:g_t_had_knife = false;
 new bool:round_end = false;
 new Handle:g_hHudSync = INVALID_HANDLE;
-new bool:g_bShowStatusMessage = false;
-new Handle:g_hHideStatusTimer = INVALID_HANDLE;
 new Handle:g_half_auto_timer = INVALID_HANDLE;
+new bool:g_bCleanWeaponsDirty = false;
+new g_last_needed_hud = -1;
 new Handle:g_h_half_wait_timer = INVALID_HANDLE;
 new g_half_wait_ticks = 0;
 
@@ -188,8 +188,6 @@ new Handle:wm_db = INVALID_HANDLE;
 /* deathcam */
 
 new Handle:g_deathcam_delays[MAXPLAYERS + 1] = INVALID_HANDLE;
-new Handle:g_hJoinRespawnTimer[MAXPLAYERS + 1] = INVALID_HANDLE;
-new g_iJoinRespawnTicks[MAXPLAYERS + 1];
 new bool:g_bWarmupApplied = false;
 
 /* plugin info */
@@ -318,68 +316,67 @@ public OnPluginStart()
 	AutoExecConfig(true, "warmod_colors");
 
 	g_h_active = CreateConVar("wm_active", "1", "Enable or disable WarMod as active", FCVAR_NOTIFY);
-	g_h_stats_enabled = CreateConVar("wm_stats_enabled", "1", "Enable or disable statistical logging", FCVAR_NOTIFY);
-	g_h_stats_method = CreateConVar("wm_stats_method", "2", "Sets the stats logging method: 0 = UDP stream/server logs, 1 = warmod logs, 2 = both", FCVAR_NOTIFY, true, 0.0);
-	g_h_stats_trace_enabled = CreateConVar("wm_stats_trace", "0", "Enable or disable updating all player positions, every wm_stats_trace_delay seconds", FCVAR_NOTIFY);
-	g_h_stats_trace_delay = CreateConVar("wm_stats_trace_delay", "5", "The ammount of time between sending player position updates", FCVAR_NOTIFY, true, 0.0);
+	g_h_stats_enabled = CreateConVar("wm_stats_enabled", "1", "Enable or disable statistical logging");
+	g_h_stats_method = CreateConVar("wm_stats_method", "2", "Sets the stats logging method: 0 = UDP stream/server logs, 1 = warmod logs, 2 = both", 0, true, 0.0);
+	g_h_stats_trace_enabled = CreateConVar("wm_stats_trace", "0", "Enable or disable updating all player positions, every wm_stats_trace_delay seconds");
+	g_h_stats_trace_delay = CreateConVar("wm_stats_trace_delay", "5", "The ammount of time between sending player position updates", 0, true, 0.0);
 	g_h_rcon_only = CreateConVar("wm_rcon_only", "0", "Enable or disable admin commands to be only executed via RCON or console");
 	g_h_global_chat = CreateConVar("wm_global_chat", "1", "Enable or disable the global chat command (@ prefix in messagemode)");
-	g_h_locked = CreateConVar("wm_lock_teams", "1", "Enable or disable locked teams when a match is running", FCVAR_NOTIFY);
-	g_h_min_ready = CreateConVar("wm_min_ready", "10", "Sets the minimum required ready players to Live on 3", FCVAR_NOTIFY);
-	g_h_max_players = CreateConVar("wm_max_players", "10", "Sets the maximum players allowed on both teams combined, others will be forced to spectator (0 = unlimited)", FCVAR_NOTIFY, true, 0.0);
+	g_h_min_ready = CreateConVar("wm_min_ready", "10", "Sets the minimum required ready players to Live on 3");
+	g_h_max_players = CreateConVar("wm_max_players", "10", "Sets the maximum players allowed on both teams combined, others will be forced to spectator (0 = unlimited)", 0, true, 0.0);
 	g_h_match_config = CreateConVar("wm_match_config", "warmod/ruleset_mr15.cfg", "Sets the match config to load on Live on 3");
 	g_h_live_config = CreateConVar("wm_live_config", "warmod/on_match_lo3.cfg", "Sets the Live on 3 config");
 	g_h_knife_config = CreateConVar("wm_knife_config", "warmod/on_match_ko3.cfg", "Sets the Knife on 3 config");
 	g_h_end_config = CreateConVar("wm_reset_config", "warmod/on_match_end.cfg", "Sets the config to load at the end/reset of a match");
-	g_h_round_money = CreateConVar("wm_round_money", "1", "Enable or disable a client's team mates money to be displayed at the start of a round (to him only)", FCVAR_NOTIFY);
-	g_h_night_vision = CreateConVar("wm_block_nightvision", "1", "Enable or disable blocking nightvision", FCVAR_NOTIFY);
-	g_h_bomb_frags = CreateConVar("wm_bomb_frags", "0", "Enable or disable a player getting 3 points for their bomb explosion", FCVAR_NOTIFY);
-	g_h_defuse_frags = CreateConVar("wm_defuse_frags", "0", "Enable or disable a player getting 3 points for defusing the bomb", FCVAR_NOTIFY);
-	g_h_ingame_scores = CreateConVar("wm_ingame_scores", "1", "Enable or disable ingame scores to be showed at the end of each round", FCVAR_NOTIFY);
-	g_h_max_rounds = CreateConVar("wm_max_rounds", "15", "Sets maxrounds before auto team switch", FCVAR_NOTIFY);
-	g_h_warm_up_grens = CreateConVar("wm_block_warm_up_grenades", "0", "Enable or disable grenade blocking in warmup", FCVAR_NOTIFY);
-	g_h_knife_hegrenade = CreateConVar("wm_knife_hegrenade", "0", "Enable or disable giving a player a hegrenade on Knife on 3", FCVAR_NOTIFY);
-	g_h_knife_flashbang = CreateConVar("wm_knife_flashbang", "0", "Sets how many flashbangs to give a player on Knife on 3", FCVAR_NOTIFY, true, 0.0, true, 2.0);
-	g_h_knife_smokegrenade = CreateConVar("wm_knife_smokegrenade", "0", "Enable or disable giving a player a smokegrenade on Knife on 3", FCVAR_NOTIFY);
-	g_h_req_names = CreateConVar("wm_require_names", "0", "Enable or disable the requirement of set team names for lo3", FCVAR_NOTIFY);
-	g_h_show_info = CreateConVar("wm_show_info", "1", "Enable or disable the display of the Ready System to players", FCVAR_NOTIFY);
-	g_h_live_override = CreateConVar("wm_live_override", "1", "Enable or disable the override of the execution of wm_live_config and instead uses it's own (wait command fix)", FCVAR_NOTIFY);
-	g_h_live_override_knife = CreateConVar("wm_live_override_knife", "1", "Enable or disable the override of the execution of wm_knife_config and instead uses it's own (wait command fix)", FCVAR_NOTIFY);
-	g_h_auto_ready = CreateConVar("wm_auto_ready", "1", "Enable or disable the ready system being automatically enabled on map change", FCVAR_NOTIFY);
-	g_h_auto_swap = CreateConVar("wm_auto_swap", "1", "Enable or disable the automatic swapping of teams at half time", FCVAR_NOTIFY);
+	g_h_round_money = CreateConVar("wm_round_money", "1", "Enable or disable a client's team mates money to be displayed at the start of a round (to him only)");
+	g_h_night_vision = CreateConVar("wm_block_nightvision", "1", "Enable or disable blocking nightvision");
+	g_h_bomb_frags = CreateConVar("wm_bomb_frags", "0", "Enable or disable a player getting 3 points for their bomb explosion");
+	g_h_defuse_frags = CreateConVar("wm_defuse_frags", "0", "Enable or disable a player getting 3 points for defusing the bomb");
+	g_h_ingame_scores = CreateConVar("wm_ingame_scores", "1", "Enable or disable ingame scores to be showed at the end of each round");
+	g_h_max_rounds = CreateConVar("wm_max_rounds", "15", "Sets maxrounds before auto team switch");
+	g_h_warm_up_grens = CreateConVar("wm_block_warm_up_grenades", "0", "Enable or disable grenade blocking in warmup");
+	g_h_knife_hegrenade = CreateConVar("wm_knife_hegrenade", "0", "Enable or disable giving a player a hegrenade on Knife on 3");
+	g_h_knife_flashbang = CreateConVar("wm_knife_flashbang", "0", "Sets how many flashbangs to give a player on Knife on 3", 0, true, 0.0, true, 2.0);
+	g_h_knife_smokegrenade = CreateConVar("wm_knife_smokegrenade", "0", "Enable or disable giving a player a smokegrenade on Knife on 3");
+	g_h_req_names = CreateConVar("wm_require_names", "0", "Enable or disable the requirement of set team names for lo3");
+	g_h_show_info = CreateConVar("wm_show_info", "1", "Enable or disable the display of the Ready System to players");
+	g_h_live_override = CreateConVar("wm_live_override", "1", "Enable or disable the override of the execution of wm_live_config and instead uses it's own (wait command fix)");
+	g_h_live_override_knife = CreateConVar("wm_live_override_knife", "1", "Enable or disable the override of the execution of wm_knife_config and instead uses it's own (wait command fix)");
+	g_h_auto_ready = CreateConVar("wm_auto_ready", "1", "Enable or disable the ready system being automatically enabled on map change");
+	g_h_auto_swap = CreateConVar("wm_auto_swap", "1", "Enable or disable the automatic swapping of teams at half time");
 	g_h_auto_swap_delay = CreateConVar("wm_auto_swap_delay", "3", "Time to wait before swapping teams at half time", 0, true, 0.0);
-	g_h_half_delay = CreateConVar("wm_half_delay", "1", "Seconds for the halftime cooldown game restart (mp_restartgame) before swapping teams", FCVAR_NOTIFY, true, 0.0);
-	g_h_half_auto_ready = CreateConVar("wm_half_auto_ready", "1", "Enable or disable the ready system being automatically enabled at end of half", FCVAR_NOTIFY);
-	g_h_half_auto_live = CreateConVar("wm_half_auto_live", "0", "Enable or disable auto-starting the second half after 10 seconds at half time (skips ready system)", FCVAR_NOTIFY);
-	g_h_auto_knife = CreateConVar("wm_auto_knife", "0", "Enable or disable the knife round before going live", FCVAR_NOTIFY);
-	g_h_auto_kick_team = CreateConVar("wm_auto_kick_team", "0", "Enable or disable the automatic kicking of the losing team", FCVAR_NOTIFY);
-	g_h_auto_kick_delay = CreateConVar("wm_auto_kick_delay", "10", "Sets the seconds to wait before kicking the losing team", FCVAR_NOTIFY, true, 0.0);
-	g_h_score_mode = CreateConVar("wm_score_mode", "1", "Sets score mode: 1 = Best Of, 2 = First To (based on wm_max_rounds)", FCVAR_NOTIFY);
-	g_h_bot_count = CreateConVar("wm_bot_count", "0", "Count bots as players for the ready requirement and waiting counters", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	g_h_overtime = CreateConVar("wm_overtime", "1", "Sets overtime mode: 0 = off, 1 = Maxrounds (based on wm_overtime_max_rounds), 2 = Sudden Death", FCVAR_NOTIFY);
-	g_h_overtime_mr = CreateConVar("wm_overtime_max_rounds", "3", "Sets overtime maxrounds", FCVAR_NOTIFY, true, 0.0);
-	g_h_overtime_money = CreateConVar("wm_overtime_start_money", "10000", "Sets overtime startmoney", FCVAR_NOTIFY, true, 0.0);
-	g_h_auto_record = CreateConVar("wm_auto_record", "1", "Enable or disable auto SourceTV demo record on Live on 3", FCVAR_NOTIFY);
+	g_h_half_delay = CreateConVar("wm_half_delay", "1", "Seconds for the halftime cooldown game restart (mp_restartgame) before swapping teams", 0, true, 0.0);
+	g_h_half_auto_ready = CreateConVar("wm_half_auto_ready", "1", "Enable or disable the ready system being automatically enabled at end of half");
+	g_h_half_auto_live = CreateConVar("wm_half_auto_live", "0", "Enable or disable auto-starting the second half after 10 seconds at half time (skips ready system)");
+	g_h_auto_knife = CreateConVar("wm_auto_knife", "0", "Enable or disable the knife round before going live");
+	g_h_auto_kick_team = CreateConVar("wm_auto_kick_team", "0", "Enable or disable the automatic kicking of the losing team");
+	g_h_auto_kick_delay = CreateConVar("wm_auto_kick_delay", "10", "Sets the seconds to wait before kicking the losing team", 0, true, 0.0);
+	g_h_score_mode = CreateConVar("wm_score_mode", "1", "Sets score mode: 1 = Best Of, 2 = First To (based on wm_max_rounds)");
+	g_h_bot_count = CreateConVar("wm_bot_count", "0", "Count bots as players for the ready requirement and waiting counters", 0, true, 0.0, true, 1.0);
+	g_h_overtime = CreateConVar("wm_overtime", "1", "Sets overtime mode: 0 = off, 1 = Maxrounds (based on wm_overtime_max_rounds), 2 = Sudden Death");
+	g_h_overtime_mr = CreateConVar("wm_overtime_max_rounds", "3", "Sets overtime maxrounds", 0, true, 0.0);
+	g_h_overtime_money = CreateConVar("wm_overtime_start_money", "10000", "Sets overtime startmoney", 0, true, 0.0);
+	g_h_auto_record = CreateConVar("wm_auto_record", "1", "Enable or disable auto SourceTV demo record on Live on 3");
 	g_h_save_file_dir = CreateConVar("wm_save_dir", "demos", "Directory to store SourceTV demos and WarMod logs");
-	g_h_prefix_logs = CreateConVar("wm_prefix_logs", "1", "Enable or disable the prefixing of \"_\" to uncompleted match SourceTV demos and WarMod logs", FCVAR_NOTIFY);
-	g_h_play_out = CreateConVar("wm_play_out", "0", "Enable or disable teams required to play out the match even after a winner has been decided", FCVAR_NOTIFY);
-	g_h_damage = CreateConVar("wm_damage", "1", "Sets player console damage mode: 0 = removed, 1 = on death, 2 = delayed until end of the round", FCVAR_NOTIFY);
-	g_h_remove_hint_text = CreateConVar("wm_remove_help_hints", "1", "Enable or disable the removal of the help hints", FCVAR_NOTIFY);
-	g_h_remove_gren_sound = CreateConVar("wm_remove_grenade_sound", "0", "Enable or disable the \"Fire in the Hole\" sound when throwing grenades", FCVAR_NOTIFY);
-	g_h_body_remove = CreateConVar("wm_remove_ragdoll", "1", "Enable or disable the removal of ragdolls after wm_remove_ragdoll_delay seconds of time after death", FCVAR_NOTIFY);
-	g_h_body_delay = CreateConVar("wm_remove_ragdoll_delay", "2", "The ammount of time to wait before removing corpses", FCVAR_NOTIFY, true, 0.0);
-	g_h_deathcam_remove = CreateConVar("wm_remove_deathcam", "1", "Enable or disable the switching of views after wm_remove_deathcam_delay seconds of time after death", FCVAR_NOTIFY);
-	g_h_deathcam_delay = CreateConVar("wm_remove_deathcam_delay", "1.4", "The ammount of time to wait before switching a players view after death", FCVAR_NOTIFY, true, 1.4);
-	g_h_warmup_respawn = CreateConVar("wm_warmup_respawn", "1", "Enable or disable the respawning of players in warmup", FCVAR_NOTIFY);
-	g_h_join_respawn_wait = CreateConVar("wm_join_respawn_wait", "0", "Optional seconds to wait before force-respawning a player who joined a team but has not chosen a character yet (0 = disabled, only respawn after the character is chosen or at the next round restart)", FCVAR_NOTIFY, true, 0.0);
-	g_h_modifiers = CreateConVar("wm_modifiers", "1", "Enable or disable slight game modifiers (green RCON + short team_say)", FCVAR_NOTIFY);
+	g_h_prefix_logs = CreateConVar("wm_prefix_logs", "1", "Enable or disable the prefixing of \"_\" to uncompleted match SourceTV demos and WarMod logs");
+	g_h_play_out = CreateConVar("wm_play_out", "0", "Enable or disable teams required to play out the match even after a winner has been decided");
+	g_h_damage = CreateConVar("wm_damage", "1", "Sets player console damage mode: 0 = removed, 1 = on death, 2 = delayed until end of the round");
+	g_h_remove_hint_text = CreateConVar("wm_remove_help_hints", "1", "Enable or disable the removal of the help hints");
+	g_h_remove_gren_sound = CreateConVar("wm_remove_grenade_sound", "0", "Enable or disable the \"Fire in the Hole\" sound when throwing grenades");
+	g_h_cvar_hide = CreateConVar("wm_cvar_hide", "1", "Enable or disable hiding 'Server cvar changed' messages in chat (1 = clean competitive chat, 0 = show notifications)");
+	g_h_body_remove = CreateConVar("wm_remove_ragdoll", "1", "Enable or disable the removal of ragdolls after wm_remove_ragdoll_delay seconds of time after death");
+	g_h_body_delay = CreateConVar("wm_remove_ragdoll_delay", "2", "The ammount of time to wait before removing corpses", 0, true, 0.0);
+	g_h_deathcam_remove = CreateConVar("wm_remove_deathcam", "1", "Enable or disable the switching of views after wm_remove_deathcam_delay seconds of time after death");
+	g_h_deathcam_delay = CreateConVar("wm_remove_deathcam_delay", "1.4", "The ammount of time to wait before switching a players view after death", 0, true, 1.4);
+	g_h_warmup_respawn = CreateConVar("wm_warmup_respawn", "1", "Enable or disable the respawning of players in warmup");
+	g_h_modifiers = CreateConVar("wm_modifiers", "1", "Enable or disable slight game modifiers (green RCON + short team_say)");
 	g_h_status = CreateConVar("wm_status", "0", "WarMod automatically updates this value to the corresponding match status code", FCVAR_NOTIFY);
-	g_h_upload_results = CreateConVar("wm_upload_results", "0", "Enable or disable the uploading of match results via MySQL", FCVAR_NOTIFY);
+	g_h_upload_results = CreateConVar("wm_upload_results", "0", "Enable or disable the uploading of match results via MySQL");
 	g_h_table_name = CreateConVar("wm_table_name", "wm_results", "The MySQL table name to store match results in");
-	g_h_t = CreateConVar("wm_t", DEFAULT_T_NAME, "Team starting terrorists, designed for score and demo naming purposes", FCVAR_NOTIFY);
-	g_h_ct = CreateConVar("wm_ct", DEFAULT_CT_NAME, "Team starting counter-terrorists, designed for score and demo naming purposes", FCVAR_NOTIFY);
-	g_h_t_score = CreateConVar("wm_t_score", "0", "WarMod automatically updates this value to the Terrorist's total score", FCVAR_NOTIFY);
-	g_h_ct_score = CreateConVar("wm_ct_score", "0", "WarMod automatically updates this value to the Counter-Terrorist's total score", FCVAR_NOTIFY);
+	g_h_t = CreateConVar("wm_t", DEFAULT_T_NAME, "Team starting terrorists, designed for score and demo naming purposes");
+	g_h_ct = CreateConVar("wm_ct", DEFAULT_CT_NAME, "Team starting counter-terrorists, designed for score and demo naming purposes");
+	g_h_t_score = CreateConVar("wm_t_score", "0", "WarMod automatically updates this value to the Terrorist's total score");
+	g_h_ct_score = CreateConVar("wm_ct_score", "0", "WarMod automatically updates this value to the Counter-Terrorist's total score");
 	g_h_notify_version = CreateConVar("wm_notify_version", WM_VERSION, WM_DESCRIPTION, FCVAR_NOTIFY|FCVAR_REPLICATED);
 
 	g_h_mp_startmoney = FindConVar("mp_startmoney");
@@ -446,6 +443,9 @@ public OnMapStart()
 {
 	g_cleaner_timer = INVALID_HANDLE;
 	g_h_hud_timer = INVALID_HANDLE;
+	g_stats_trace_timer = INVALID_HANDLE;
+	g_bCleanWeaponsDirty = true;
+	g_last_needed_hud = -1;
 	GetCurrentMap(g_map, sizeof(g_map));
 	StringToLower(g_map, sizeof(g_map));
 	SetConVarStringHidden(g_h_notify_version, WM_VERSION);
@@ -465,10 +465,8 @@ public OnMapStart()
 	ResetMatch(true);
 	ToggleBombSites(false);
 
-	if (g_h_hud_timer != INVALID_HANDLE)
-	{
-		KillTimer(g_h_hud_timer);
-	}
+	// Map-scoped repeat timers are auto-killed on map change via
+	// TIMER_FLAG_NO_MAPCHANGE; always recreate fresh here.
 	g_h_hud_timer = CreateTimer(1.0, Timer_WarmupHUD, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
 
 	ResetSwitchCameraTimers(false);
@@ -480,10 +478,12 @@ public OnMapEnd()
 {
 	ResetSwitchCameraTimers(false);
 
-	for (new i = 1; i <= MaxClients; i++)
-	{
-		StopJoinRespawn(i);
-	}
+	// Map-scoped repeat timers die automatically on map change
+	// (TIMER_FLAG_NO_MAPCHANGE); clear the stale handles so no
+	// later code path can KillTimer() on an already-dead handle.
+	g_cleaner_timer = INVALID_HANDLE;
+	g_h_hud_timer = INVALID_HANDLE;
+	g_stats_trace_timer = INVALID_HANDLE;
 }
 
 /* OnLibraryRemoved */
@@ -1543,17 +1543,9 @@ public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 
 	if (!g_live)
 	{
-		new ft_old = GetConVarInt(FindConVar("mp_freezetime"));
-		ServerCommand("mp_freezetime 0");
-		ServerCommand("mp_startmoney 16000");
-
-		if (ft_old > 0 && !g_t_knife && g_first_half)
-		{
-			ServerCommand("mp_restartgame 1");
-		}
-
 		if (g_cleaner_timer == INVALID_HANDLE)
 		{
+			g_bCleanWeaponsDirty = true;
 			g_cleaner_timer = CreateTimer(3.0, Timer_CleanWeapons, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
 		}
 
@@ -1567,7 +1559,7 @@ public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 					SetEntProp(iW, Prop_Send, "m_bHasDefuser", 0);
 				}
 
-				SetEntData(iW, g_i_account, 16000);
+				SetEntData(iW, g_i_account, GetConVarInt(g_h_mp_startmoney));
 			}
 		}
 	}
@@ -1878,41 +1870,6 @@ public Event_Player_Spawn(Handle:event, const String:name[], bool:dontBroadcast)
 	if (g_live) return;
 
 	if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client)) return;
-
-	if (g_bWaitingForClass[client])
-	{
-		CreateTimer(0.1, Timer_HoldBreakSpawnDead, client, TIMER_FLAG_NO_MAPCHANGE);
-		return;
-	}
-
-}
-
-/* Timer_HoldBreakSpawnDead */
-
-public Action:Timer_HoldBreakSpawnDead(Handle:timer, any:client)
-{
-	if (IsClientInGame(client) && !IsFakeClient(client) && g_bWaitingForClass[client] && !g_live)
-	{
-		if (IsPlayerAlive(client))
-		{
-			ForcePlayerSuicide(client);
-		}
-	}
-	return Plugin_Stop;
-}
-
-/* Timer_CancelPrematureSpawn */
-
-public Action:Timer_CancelPrematureSpawn(Handle:timer, any:client)
-{
-	if (IsClientInGame(client) && !IsFakeClient(client) && g_bWaitingForClass[client] && !g_live)
-	{
-		if (IsPlayerAlive(client))
-		{
-			ForcePlayerSuicide(client);
-		}
-	}
-	return Plugin_Stop;
 }
 
 /* Timer_StripC4 */
@@ -2117,12 +2074,9 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 			CreateTimer(6.0, SetSpecTimer, victim, TIMER_FLAG_NO_MAPCHANGE);
 		}
 	}
-	else if (GetConVarBool(g_h_warmup_respawn) && !g_match && !g_t_knife)
+	else if (GetConVarBool(g_h_warmup_respawn) && !g_t_knife)
 	{
-		if (!g_bWaitingForClass[victim])
-		{
-			CreateTimer(0.1, RespawnPlayer, victim);
-		}
+		CreateTimer(0.5, Timer_WarmupRespawn, GetEventInt(event, "userid"), TIMER_FLAG_NO_MAPCHANGE);
 	}
 
 	if (!g_live)
@@ -2212,7 +2166,6 @@ public Event_Player_Team(Handle:event, const String:name[], bool:dontBroadcast)
 	{
 		if (!g_live && new_team > 1) 
 		{
-			CreateTimer(3.0, Timer_StartShowingStatus, _, TIMER_FLAG_NO_MAPCHANGE);
 
 			if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
 			{
@@ -2224,17 +2177,18 @@ public Event_Player_Team(Handle:event, const String:name[], bool:dontBroadcast)
 			if (!IsFakeClient(client) && old_team > 1 && old_team != new_team)
 			{
 				g_bWaitingForClass[client] = false;
-				StopJoinRespawn(client);
 				if (IsPlayerAlive(client))
 				{
 					ForcePlayerSuicide(client);
 				}
 			}
 
-			if (!g_bWaitingForClass[client] && GetConVarBool(g_h_warmup_respawn)) 
-			{ 				
-				StartJoinRespawn(client); 
+			// Bots never fire joinclass: respawn them directly during warmup.
+			if (IsFakeClient(client) && GetConVarBool(g_h_warmup_respawn))
+			{
+				CreateTimer(0.2, Timer_WarmupRespawn, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 			}
+
 		}
 	}
 }
@@ -2245,44 +2199,14 @@ public Action:Listener_JoinClass(client, const String:command[], args)
 {
 	if (client > 0 && IsClientInGame(client) && !g_live)
 	{
-		if (g_bWaitingForClass[client])
+		g_bWaitingForClass[client] = false;
+
+		if (GetConVarBool(g_h_warmup_respawn) && GetClientTeam(client) > 1)
 		{
-			g_bWaitingForClass[client] = false;
-			CreateTimer(0.1, Timer_RespawnClassChosen, client, TIMER_FLAG_NO_MAPCHANGE);
+			CreateTimer(0.1, Timer_WarmupRespawn, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 		}
 	}
 	return Plugin_Continue;
-}
-
-/* Timer_RespawnClassChosen */
-
-public Action:Timer_RespawnClassChosen(Handle:timer, any:client)
-{
-	if (IsClientInGame(client) && GetClientTeam(client) > 1 && !IsPlayerAlive(client) && !g_live)
-	{
-		CS_RespawnPlayer(client);
-		CreateTimer(0.1, Timer_SafeStrip, client, TIMER_FLAG_NO_MAPCHANGE);
-	}
-	return Plugin_Stop;
-}
-
-/* Timer_StartShowingStatus */
-
-public Action:Timer_StartShowingStatus(Handle:timer)
-{
-    g_bShowStatusMessage = true;
-    if (g_hHideStatusTimer != INVALID_HANDLE) KillTimer(g_hHideStatusTimer);
-    g_hHideStatusTimer = CreateTimer(3.0, Timer_StopShowingStatus, _, TIMER_FLAG_NO_MAPCHANGE);
-    return Plugin_Stop;
-}
-
-/* Timer_StopShowingStatus */
-
-public Action:Timer_StopShowingStatus(Handle:timer)
-{
-    g_bShowStatusMessage = false;
-    g_hHideStatusTimer = INVALID_HANDLE;
-    return Plugin_Stop;
 }
 
 /* Event_Bomb_Exploded */
@@ -2326,6 +2250,12 @@ public Event_Bomb_Dropped(Handle:event, const String:name[], bool:dontBroadcast)
 		return;
 	}
 
+	if (!g_live || g_t_knife)
+	{
+		/* the engine has not updated m_hOwnerEntity yet in this tick - delay the sweep */
+		CreateTimer(0.1, Timer_KillDroppedBomb, _, TIMER_FLAG_NO_MAPCHANGE);
+	}
+
 	if (GetConVarBool(g_h_stats_enabled))
 	{
 		new String:log_string[256];
@@ -2334,6 +2264,31 @@ public Event_Bomb_Dropped(Handle:event, const String:name[], bool:dontBroadcast)
 	}
 }
 
+
+/* Timer_KillDroppedBomb */
+
+public Action:Timer_KillDroppedBomb(Handle:timer)
+{
+	if (g_live && !g_t_knife) return Plugin_Stop;
+
+	new ent = -1;
+	while ((ent = FindEntityByClassname(ent, "weapon_c4")) != -1)
+	{
+		if (IsValidEntity(ent))
+		{
+			new owner = -1;
+			if (HasEntProp(ent, Prop_Send, "m_hOwnerEntity"))
+			{
+				owner = GetEntPropEnt(ent, Prop_Send, "m_hOwnerEntity");
+			}
+			if (owner <= 0 || owner > MaxClients || !IsClientInGame(owner))
+			{
+				AcceptEntityInput(ent, "Kill");
+			}
+		}
+	}
+	return Plugin_Stop;
+}
 
 /* ToggleBombSites */
 
@@ -2700,22 +2655,24 @@ CheckScores()
 				}
 				DisplayScore(0, 0, false);
 
+				g_live = false; // hoisted above the break config so ApplyBreakWarmupSettings() can exec (F4)
+
 				if (!GetConVarBool(g_h_auto_swap))
 				{
 					WM_CPrintToChatAll("%t", "Half Time");
+					ApplyBreakWarmupSettings();
 				}
 				else
 				{
 					WM_CPrintToChatAll("%t", "Half Time Auto Swap");
+					ApplyBreakWarmupSettings(); // execs ruleset_warmup.cfg BEFORE the restart
 					ServerCommand("mp_restartgame %d", GetConVarInt(g_h_half_delay));
 					new Float:swap_after = GetConVarFloat(g_h_auto_swap_delay);
 					new Float:restart_done = GetConVarFloat(g_h_half_delay) + 1.0;
 					CreateTimer((swap_after > restart_done) ? swap_after : restart_done, Swap, TIMER_FLAG_NO_MAPCHANGE);
-					CreateTimer(GetConVarFloat(g_h_half_delay) + 1.0, Timer_ExecBreakWarmup, _, TIMER_FLAG_NO_MAPCHANGE);
 				}
 
 				SavePlayerScores();    
-				g_live = false;
 				g_t_money = false;
 				g_first_half = false;
 				SetAllCancelled(false);
@@ -2749,7 +2706,7 @@ CheckScores()
 					ReadyChangeAll(false);
 					SavePlayerScores();    
 
-					CreateTimer(1.0, Timer_ExecBreakWarmup, _, TIMER_FLAG_NO_MAPCHANGE);
+					ApplyBreakWarmupSettings();
 					CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
 				}
 				else if (GetConVarInt(g_h_overtime) == 2)
@@ -2771,7 +2728,7 @@ CheckScores()
 					SetAllCancelled(false);
 					ReadyChangeAll(false);
 
-					CreateTimer(1.0, Timer_ExecBreakWarmup, _, TIMER_FLAG_NO_MAPCHANGE);
+					ApplyBreakWarmupSettings();
 					CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
 				}
 				else
@@ -2882,23 +2839,24 @@ CheckScores()
 				}
 				DisplayScore(0, 1, false);
 
+				g_live = false; // hoisted above the break config so ApplyBreakWarmupSettings() can exec (F4)
+
 				if (!GetConVarBool(g_h_auto_swap))
 				{
 					WM_CPrintToChatAll("%t", "Half Time");
+					ApplyBreakWarmupSettings();
 				}
 				else
 				{
 					WM_CPrintToChatAll("%t", "Half Time Auto Swap");
-					ServerCommand("sv_alltalk 1");
+					ApplyBreakWarmupSettings(); // execs ruleset_warmup.cfg BEFORE the restart (sv_alltalk comes from the cfg)
 					ServerCommand("mp_restartgame %d", GetConVarInt(g_h_half_delay));
 					new Float:swap_after = GetConVarFloat(g_h_auto_swap_delay);
 					new Float:restart_done = GetConVarFloat(g_h_half_delay) + 1.0;
 					CreateTimer((swap_after > restart_done) ? swap_after : restart_done, Swap, TIMER_FLAG_NO_MAPCHANGE);
-					CreateTimer(GetConVarFloat(g_h_half_delay) + 1.0, Timer_ExecBreakWarmup, _, TIMER_FLAG_NO_MAPCHANGE);
 				}
 
 				SavePlayerScores();    
-				g_live = false;
 				g_t_money = false;
 				g_first_half = false;
 				SetAllCancelled(false);
@@ -2929,7 +2887,7 @@ CheckScores()
 					ReadyChangeAll(false);
 					SavePlayerScores();    
 
-					CreateTimer(1.0, Timer_ExecBreakWarmup, _, TIMER_FLAG_NO_MAPCHANGE);
+					ApplyBreakWarmupSettings();
 					CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
 
 					return;
@@ -3007,21 +2965,22 @@ CheckScores()
 			}
 			DisplayScore(0, 0, false);
 
+			g_live = false; // hoisted above the break config so ApplyBreakWarmupSettings() can exec (F4)
+
 			if (!GetConVarBool(g_h_auto_swap))
 			{
 				WM_CPrintToChatAll("%t", "Half Time");
+				ApplyBreakWarmupSettings();
 			}
 			else
 				{
 					WM_CPrintToChatAll("%t", "Half Time Auto Swap");
-					ServerCommand("sv_alltalk 1");
+					ApplyBreakWarmupSettings(); // execs ruleset_warmup.cfg BEFORE the restart (sv_alltalk comes from the cfg)
 					ServerCommand("mp_restartgame %d", GetConVarInt(g_h_half_delay));
 					CreateTimer(GetConVarFloat(g_h_auto_swap_delay), Swap, TIMER_FLAG_NO_MAPCHANGE);
-					CreateTimer(GetConVarFloat(g_h_half_delay) + 1.0, Timer_ExecBreakWarmup, _, TIMER_FLAG_NO_MAPCHANGE);
 				}
 
 			SavePlayerScores();    
-			g_live = false;
 			g_t_money = false;
 			g_first_half = false;
 			SetAllCancelled(false);
@@ -3524,14 +3483,6 @@ public Action:KnifeOn3(client, args)
 		Log2Game("\"knife_on_3\" (map \"%s\") (t \"%s\") (ct \"%s\")", g_map, g_t_name, g_ct_name);
 	}
 
-	new String:match_config[64];
-	GetConVarString(g_h_match_config, match_config, sizeof(match_config));
-
-	if (!StrEqual(match_config, ""))
-	{
-		ServerCommand("exec %s", match_config);
-	}
-
 	new String:knife_config[64];
 	GetConVarString(g_h_knife_config, knife_config, sizeof(knife_config));
 
@@ -3624,19 +3575,11 @@ public Action:ChooseTeam(client, args)
 		return Plugin_Continue;
 	}
 
-	new current_team = GetClientTeam(client);
-
 	if (!g_match)
 	{
 		return Plugin_Continue;
 	}
 
-
-	if (g_match && g_live && current_team > 1 && GetConVarBool(g_h_locked))
-	{
-		WM_CPrintToChat(client, "%t", "Change Teams Midgame");
-		return Plugin_Stop;
-	}
 
 	new max_players = GetConVarInt(g_h_max_players);
 	if (g_match && max_players != 0 && GetClientTeam(client) <= 1 && CS_GetPlayingCount() >= max_players)
@@ -4628,7 +4571,10 @@ public Action:Command_BotReady(client, args)
 			count++;
 		}
 	}
-	ReplyToCommand(client, "[WM] %d bot(s) forced ready.", count);
+	if (count > 0 && client != 0)
+	{
+		ReplyToCommand(client, "[WM] %d bot(s) forced ready.", count);
+	}
 	return Plugin_Handled;
 }
 
@@ -4649,7 +4595,10 @@ public Action:Command_BotRespawn(client, args)
 		CS_RespawnPlayer(i);
 		count++;
 	}
-	ReplyToCommand(client, "[WM] %d bot(s) respawned.", count);
+	if (count > 0 && client != 0)
+	{
+		ReplyToCommand(client, "[WM] %d bot(s) respawned.", count);
+	}
 	return Plugin_Handled;
 }
 
@@ -4673,7 +4622,6 @@ public Action:Swap(Handle:timer)
 				if (!IsFakeClient(i))
 				{
 					g_bWaitingForClass[i] = true;
-					StopJoinRespawn(i);
 
 					if (HasEntProp(i, Prop_Send, "m_iClass"))
 					{
@@ -5109,6 +5057,21 @@ public Action:MessageHandler(UserMsg:msg_id, Handle:bf, const players[], players
 	new String:msg[256];
 	Format(msg, sizeof(msg), "%s", message[1]);
 	TrimString(msg);
+	/* wm_cvar_hide - suppress engine "Server cvar changed" notifications from client chat */
+	if (GetConVarBool(g_h_cvar_hide) && StrEqual(msg_name, "TextMsg", false))
+	{
+		if (StrEqual(msg, "#Cstrike_Server_Cvar_Value", false)
+						|| StrEqual(msg, "#Game_cvar_changed", false)
+						|| StrEqual(message, "#Cstrike_Server_Cvar_Value", false)
+						|| StrEqual(message, "#Game_cvar_changed", false)
+						|| StrContains(msg, "Server cvar", false) != -1
+						|| StrContains(message, "Server cvar", false) != -1
+						|| (StrContains(msg, "cvar", false) != -1 && StrContains(msg, "changed to", false) != -1)
+						|| (StrContains(message, "cvar", false) != -1 && StrContains(message, "changed to", false) != -1))
+		{
+				return Plugin_Handled;
+		}
+	}
 	if (GetConVarInt(g_h_damage) != 1 && StrEqual(msg_name, "TextMsg", false))
 	{
 		if (StrEqual(msg, "Damage Given to \"%s1\" - %s2") || StrEqual(msg, "Damage Taken from \"%s1\" - %s2"))
@@ -5340,91 +5303,19 @@ public Action:CheckNames(Handle:timer, any:client)
 	return Plugin_Continue;
 }
 
-/* StartJoinRespawn */
+/* Timer_WarmupRespawn */
 
-StartJoinRespawn(client)
+public Action:Timer_WarmupRespawn(Handle:timer, any:userid)
 {
-	StopJoinRespawn(client);
-	g_iJoinRespawnTicks[client] = 0;
-	g_hJoinRespawnTimer[client] = CreateTimer(1.0, Timer_JoinRespawn, client, TIMER_REPEAT);
-}
+	if (g_live) return Plugin_Stop;
 
-/* StopJoinRespawn */
-
-StopJoinRespawn(client)
-{
-	if (g_hJoinRespawnTimer[client] != INVALID_HANDLE)
-	{
-		KillTimer(g_hJoinRespawnTimer[client]);
-		g_hJoinRespawnTimer[client] = INVALID_HANDLE;
-	}
-}
-
-/* Timer_JoinRespawn */
-
-public Action:Timer_JoinRespawn(Handle:timer, any:client)
-{
-	if (!IsClientInGame(client) || GetClientTeam(client) <= 1)
-	{
-		g_hJoinRespawnTimer[client] = INVALID_HANDLE;
-		return Plugin_Stop;
-	}
-
-	if (g_bWaitingForClass[client])
-	{
-		return Plugin_Continue;
-	}
-
-	if (IsPlayerAlive(client))
-	{
-		g_hJoinRespawnTimer[client] = INVALID_HANDLE;
-		return Plugin_Stop;
-	}
-
-	g_iJoinRespawnTicks[client]++;
-
-	new bool:class_chosen = false;
-	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
-	{
-		class_chosen = (GetEntProp(client, Prop_Send, "m_iJoiningState") == 0);
-	}
-
-	new max_wait = GetConVarInt(g_h_join_respawn_wait);
-	if (!class_chosen)
-	{
-		if (max_wait <= 0 || g_iJoinRespawnTicks[client] < max_wait)
-		{
-			return Plugin_Continue;
-		}
-	}
-
-	if (!IsPlayerAlive(client))
+	new client = GetClientOfUserId(userid);
+	if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1)
 	{
 		CS_RespawnPlayer(client);
 		CreateTimer(0.1, Timer_SafeStrip, client, TIMER_FLAG_NO_MAPCHANGE);
 	}
-
-	g_hJoinRespawnTimer[client] = INVALID_HANDLE;
 	return Plugin_Stop;
-}
-
-/* RespawnPlayer */
-
-public Action:RespawnPlayer(Handle:timer, any:client)
-{
-    if (IsClientInGame(client))
-    {
-        new team = GetClientTeam(client);
-        if (team > 1)
-        {
-            if (!IsPlayerAlive(client) && !g_bWaitingForClass[client])
-            {
-                CS_RespawnPlayer(client);
-            }
-
-            CreateTimer(0.1, Timer_SafeStrip, client, TIMER_FLAG_NO_MAPCHANGE);
-        }
-    }
 }
 
 /* Timer_SafeStrip */
@@ -5802,9 +5693,15 @@ GetFirstTarget(team)
 
 public OnEntityCreated(entity, const String:classname[])
 {
-	if (!g_live && StrEqual(classname, "item_defuser"))
+	if (!g_live && (StrContains(classname, "weapon_") == 0 || StrContains(classname, "item_") == 0))
 	{
-		AcceptEntityInput(entity, "Kill");
+		// Any new weapon/item spawn means the warmup cleaner has work to do.
+		g_bCleanWeaponsDirty = true;
+
+		if (StrEqual(classname, "item_defuser"))
+		{
+			AcceptEntityInput(entity, "Kill");
+		}
 	}
 }
 
@@ -5818,12 +5715,20 @@ public Action:Timer_CleanWeapons(Handle:timer)
 		return Plugin_Stop;
 	}
 
+	// Dirty-flag throttle: OnEntityCreated marks new weapon/item spawns.
+	// Skip the whole entity-table scan until something new appeared.
+	if (!g_bCleanWeaponsDirty)
+	{
+		return Plugin_Continue;
+	}
+	g_bCleanWeaponsDirty = false;
+
 	new max_ents = GetMaxEntities();
 	decl String:clsname[64];
 
 	for (new ent = MaxClients + 1; ent <= max_ents; ent++)
 	{
-		if (IsValidEntity(ent) && IsValidEdict(ent))
+		if (IsValidEdict(ent))
 		{
 			GetEdictClassname(ent, clsname, sizeof(clsname));
 
@@ -5868,8 +5773,30 @@ public Action:Timer_WarmupHUD(Handle:timer)
     if (total_players < min_ready)
     {
         new needed = min_ready - total_players;
-        PrintHintTextToAll("Not enough players : %d", needed);
-	}
+
+        // Network throttle: only broadcast when the hint content actually
+        // changes and at least one human client is present to receive it.
+        if (needed != g_last_needed_hud)
+        {
+            new humans = 0;
+            for (new i = 1; i <= MaxClients; i++)
+            {
+                if (IsClientInGame(i) && !IsFakeClient(i) && !IsClientSourceTV(i))
+                {
+                    humans++;
+                }
+            }
+            if (humans > 0)
+            {
+                PrintHintTextToAll("Not enough players : %d", needed);
+                g_last_needed_hud = needed;
+            }
+        }
+    }
+    else
+    {
+        g_last_needed_hud = -1;
+    }
 
     return Plugin_Continue;
 }
@@ -5880,13 +5807,13 @@ public Action:Timer_Countdown(Handle:timer)
 {
 	if (g_iCountdown > 0)
 	{
+		decl String:buffer[64];
+		Format(buffer, sizeof(buffer), "Starting in: %d", g_iCountdown);
 		for (new i_player = 1; i_player <= MaxClients; i_player++)
 		{
 			if (IsClientInGame(i_player) && !IsFakeClient(i_player))
 			{
 				new Handle:panel = CreatePanel();
-				decl String:buffer[64];
-				Format(buffer, sizeof(buffer), "Starting in: %d", g_iCountdown);
 				SetPanelTitle(panel, buffer);
 
 				SendPanelToClient(panel, i_player, Handler_DoNothing, 1);
@@ -5909,23 +5836,16 @@ public Action:Timer_Countdown(Handle:timer)
 
 stock ApplyBreakWarmupSettings()
 {
-    /* mid-match break only: halftime swap break / overtime break -
-       match settings are restored when the next half executes its live config */
-    if (!g_match || g_live)
+    /* Applies the user's warmup ruleset for any break (halftime / overtime break).
+       Never runs while the match is live - ExecuteLiveOn3 restores the match config
+       when the next half goes live. */
+    if (g_live)
     {
         return;
     }
 
     ServerCommand("exec warmod/ruleset_warmup.cfg");
     ToggleBombSites(false);
-}
-
-/* Timer_ExecBreakWarmup */
-
-public Action:Timer_ExecBreakWarmup(Handle:timer)
-{
-    ApplyBreakWarmupSettings();
-    return Plugin_Stop;
 }
 
 stock ApplyWarmupSettings(bool:restart)
@@ -5952,6 +5872,7 @@ stock ApplyWarmupSettings(bool:restart)
 
     if (g_cleaner_timer == INVALID_HANDLE)
     {
+        g_bCleanWeaponsDirty = true;
         g_cleaner_timer = CreateTimer(3.0, Timer_CleanWeapons, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
     }
 
@@ -6106,8 +6027,20 @@ stock SavePlayerScores()
 	{
 		if (IsClientInGame(i) && !IsFakeClient(i))
 		{
-			new k = GetEntProp(i, Prop_Data, "m_iFrags");
-			new d = GetEntProp(i, Prop_Data, "m_iDeaths");
+			// One-time datamap offset caching: replaces the per-player
+			// string lookups this loop used to perform (same lazy pattern
+			// used elsewhere in this file for g_i_frags).
+			if (g_i_frags == -1)
+			{
+				g_i_frags = FindDataMapInfo(i, "m_iFrags");
+			}
+			if (g_i_deaths == -1)
+			{
+				g_i_deaths = FindDataMapInfo(i, "m_iDeaths");
+			}
+
+			new k = (g_i_frags != -1) ? GetEntData(i, g_i_frags) : GetEntProp(i, Prop_Data, "m_iFrags");
+			new d = (g_i_deaths != -1) ? GetEntData(i, g_i_deaths) : GetEntProp(i, Prop_Data, "m_iDeaths");
 			if (k > 0 || d > 0 || g_saved_kills[i] == 0)
 			{
 				g_saved_kills[i] = k;
@@ -6125,28 +6058,51 @@ stock RestorePlayerScores()
 {
 	new player_manager = FindEntityByClassname(-1, "cs_player_manager");
 
+	// Hoist the property-shape checks out of the client loop: the
+	// cs_player_manager send-table does not change mid-map.
+	new bool:pm_has_frags = false;
+	new bool:pm_has_kills = false;
+	new bool:pm_has_deaths = false;
+	if (player_manager != -1 && IsValidEntity(player_manager))
+	{
+		pm_has_frags = HasEntProp(player_manager, Prop_Send, "m_iFrags");
+		pm_has_kills = (!pm_has_frags && HasEntProp(player_manager, Prop_Send, "m_iKills"));
+		pm_has_deaths = HasEntProp(player_manager, Prop_Send, "m_iDeaths");
+	}
+
 	for (new i = 1; i <= MaxClients; i++)
 	{
 		if (IsClientInGame(i) && !IsFakeClient(i))
 		{
-			SetEntProp(i, Prop_Data, "m_iFrags", g_saved_kills[i]);
-			SetEntProp(i, Prop_Data, "m_iDeaths", g_saved_deaths[i]);
-
-			if (player_manager != -1 && IsValidEntity(player_manager))
+			if (g_i_frags != -1)
 			{
-			if (HasEntProp(player_manager, Prop_Send, "m_iFrags"))
+				SetEntData(i, g_i_frags, g_saved_kills[i]);
+			}
+			else
+			{
+				SetEntProp(i, Prop_Data, "m_iFrags", g_saved_kills[i]);
+			}
+			if (g_i_deaths != -1)
+			{
+				SetEntData(i, g_i_deaths, g_saved_deaths[i]);
+			}
+			else
+			{
+				SetEntProp(i, Prop_Data, "m_iDeaths", g_saved_deaths[i]);
+			}
+
+			if (pm_has_frags)
 			{
 				SetEntProp(player_manager, Prop_Send, "m_iFrags", g_saved_kills[i], _, i);
 			}
-			else if (HasEntProp(player_manager, Prop_Send, "m_iKills"))
+			else if (pm_has_kills)
 			{
 				SetEntProp(player_manager, Prop_Send, "m_iKills", g_saved_kills[i], _, i);
 			}
-			
-			if (HasEntProp(player_manager, Prop_Send, "m_iDeaths"))
+
+			if (pm_has_deaths)
 			{
 				SetEntProp(player_manager, Prop_Send, "m_iDeaths", g_saved_deaths[i], _, i);
-			}
 			}
 		}
 	}
