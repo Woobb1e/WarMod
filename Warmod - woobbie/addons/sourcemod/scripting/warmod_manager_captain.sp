@@ -178,21 +178,41 @@ public void OnClientDisconnect(int client)
     if (g_iCaptainT == client)
     {
         g_iCaptainT = 0;
-        if (g_bCaptainsModeActive || g_bCaptainsChosen)
+        if (g_bCaptainsModeActive)
         {
-            g_bCaptainsModeActive = true;
             g_bCaptainsChosen = false;
             g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+        }
+        else if (g_bCaptainsChosen)
+        {
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) == 2 && i != client)
+                {
+                    g_iCaptainT = i;
+                    break;
+                }
+            }
         }
     }
     else if (g_iCaptainCT == client)
     {
         g_iCaptainCT = 0;
-        if (g_bCaptainsModeActive || g_bCaptainsChosen)
+        if (g_bCaptainsModeActive)
         {
-            g_bCaptainsModeActive = true;
             g_bCaptainsChosen = false;
             g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+        }
+        else if (g_bCaptainsChosen)
+        {
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) == 3 && i != client)
+                {
+                    g_iCaptainCT = i;
+                    break;
+                }
+            }
         }
     }
 }
@@ -492,6 +512,7 @@ void StripAndGiveKnife(int client)
         }
         
         SetEntProp(client, Prop_Send, "m_iAccount", 0);
+        CreateTimer(0.1, Timer_ForceKnife, GetClientUserId(client));
     }
 }
 
@@ -966,6 +987,11 @@ public int Handler_KnifeVote(Menu menu, MenuAction action, int param1, int param
         {
             CreateTimer(1.0, Timer_ReopenVoteMenu, param1);
         }
+        else
+        {
+            PrintToChatAll("%s %T", PREFIX, "Knife Vote Stay Chosen", LANG_SERVER);
+            CreateTimer(2.0, Timer_ForceLive);
+        }
     }
     else if (action == MenuAction_End)
     {
@@ -992,7 +1018,7 @@ public Action Timer_ForceLive(Handle timer)
 void ForceLiveMatch()
 {
     PrintToChatAll("%s %T", PREFIX, "Knife Vote Live", LANG_SERVER);
-    ServerCommand("sm_force_start");
+    ServerCommand("sm_forcestart");
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i) && GetClientTeam(i) > 1 && !IsFakeClient(i))
