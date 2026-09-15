@@ -60,8 +60,8 @@ public void OnPluginStart()
     HookEvent("player_death", Event_PlayerDeath);
     HookEvent("player_team", Event_PlayerTeam, EventHookMode_Pre);
     HookEvent("round_start", Event_RoundStart, EventHookMode_PostNoCopy);
+    HookEvent("round_end", Event_RoundEnd);
     
-    AddGameLogHook(OnGameLog);
     AddCommandListener(Command_JoinClass, "joinclass");
     
     CreateTimer(1.0, Timer_EverySecond, _, TIMER_REPEAT);
@@ -336,9 +336,39 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
             {
                 SetEntProp(i, Prop_Send, "m_iClass", GetRandomInt(1, 4));
                 CS_RespawnPlayer(i);
+                
+                CreateTimer(0.1, Timer_ForceKnife, GetClientUserId(i));
             }
         }
     }
+}
+
+public Action Timer_ForceKnife(Handle timer, any userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client > 0 && IsClientInGame(client) && IsPlayerAlive(client))
+    {
+        FakeClientCommand(client, "use weapon_knife");
+    }
+    return Plugin_Stop;
+}
+
+public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
+{
+    if (g_bCaptainsChosen && !g_bCaptainsPlayed)
+    {
+        int winner = event.GetInt("winner");
+        if (winner == 2 || winner == 3)
+        {
+            CreateTimer(1.0, Timer_DelayKnifeVote, winner);
+        }
+    }
+}
+
+public Action Timer_DelayKnifeVote(Handle timer, any winner)
+{
+    TriggerKnifeVote(winner);
+    return Plugin_Stop;
 }
 
 public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
@@ -864,31 +894,6 @@ void Captains_OnMatchStart()
     }
 }
 
-public Action OnGameLog(const char[] message)
-{
-    if (StrContains(message, "\"knife_win\"") != -1)
-    {
-        char tName[64], ctName[64];
-        ConVar cvT = FindConVar("wm_t");
-        ConVar cvCT = FindConVar("wm_ct");
-        
-        if (cvT != null) cvT.GetString(tName, sizeof(tName));
-        else strcopy(tName, sizeof(tName), "TERRORIST");
-        
-        if (cvCT != null) cvCT.GetString(ctName, sizeof(ctName));
-        else strcopy(ctName, sizeof(ctName), "Counter-Terrorist");
-        
-        int winnerTeam = 0;
-        if (StrContains(message, tName) != -1) winnerTeam = 2;
-        else if (StrContains(message, ctName) != -1) winnerTeam = 3;
-        
-        if (winnerTeam > 0)
-        {
-            TriggerKnifeVote(winnerTeam);
-        }
-    }
-    return Plugin_Continue;
-}
 
 void TriggerKnifeVote(int team)
 {
@@ -955,11 +960,27 @@ public int Handler_KnifeVote(Menu menu, MenuAction action, int param1, int param
         
         CreateTimer(2.0, Timer_ForceLive);
     }
+    else if (action == MenuAction_Cancel)
+    {
+        if (param2 == MenuCancel_Interrupted)
+        {
+            CreateTimer(1.0, Timer_ReopenVoteMenu, param1);
+        }
+    }
     else if (action == MenuAction_End)
     {
         delete menu;
     }
     return 0;
+}
+
+public Action Timer_ReopenVoteMenu(Handle timer, any client)
+{
+    if (IsClientInGame(client))
+    {
+        ShowVoteMenu(client);
+    }
+    return Plugin_Stop;
 }
 
 public Action Timer_ForceLive(Handle timer)
