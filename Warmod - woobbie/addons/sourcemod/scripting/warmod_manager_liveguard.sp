@@ -20,7 +20,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.4.1"
+#define PLUGIN_VERSION "1.4.2"
 
 // Provided by warmod.sp (optional - LiveGuard still loads if warmod is missing)
 
