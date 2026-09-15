@@ -1957,6 +1957,14 @@ public Event_Player_Hurt(Handle:event, const String:name[], bool:dontBroadcast)
 
 public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 {
+	if (!g_live && !g_t_knife)
+	{
+		if (GetConVarBool(g_h_warmup_respawn))
+		{
+			CreateTimer(0.2, Timer_WarmupRespawn, GetEventInt(event, "userid"));
+		}
+	}
+
 	if (!IsActive(0, true))
 	{
 		return;
@@ -2079,7 +2087,7 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 		CreateTimer(0.5, Timer_WarmupRespawn, GetEventInt(event, "userid"), TIMER_FLAG_NO_MAPCHANGE);
 	}
 
-	if (!g_live)
+	if (!g_live && !g_t_knife)
 	{
 		CreateTimer(0.0, RemoveRagdoll, victim, TIMER_FLAG_NO_MAPCHANGE);
 	}
@@ -5734,6 +5742,10 @@ public Action:Timer_CleanWeapons(Handle:timer)
 
 			if (StrContains(clsname, "weapon_") == 0 || StrContains(clsname, "item_") == 0)
 			{
+				if (StrEqual(clsname, "weapon_c4", false))
+				{
+					continue;
+				}
 				if (HasEntProp(ent, Prop_Send, "m_hOwnerEntity") && GetEntPropEnt(ent, Prop_Send, "m_hOwnerEntity") == -1)
 				{
 					if (HasEntProp(ent, Prop_Data, "m_iHammerID") && GetEntProp(ent, Prop_Data, "m_iHammerID") > 0)
@@ -5741,7 +5753,7 @@ public Action:Timer_CleanWeapons(Handle:timer)
 						continue;
 					}
 
-					AcceptEntityInput(ent, "Kill");
+					RemoveEdict(ent);
 				}
 			}
 		}
@@ -5966,7 +5978,7 @@ public Native_CancelHalfAutoLive(Handle:plugin, numParams)
 
 public Action:CS_OnTerminateRound(&Float:delay, &CSRoundEndReason:reason)
 {
-	if (!g_live) 
+	if (!g_live && !g_t_knife) 
 	{
 		return Plugin_Handled; 
 	}
