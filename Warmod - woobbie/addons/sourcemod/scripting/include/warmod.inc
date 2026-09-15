@@ -400,11 +400,13 @@ stock CS_StripButKnife(client, bool:equip=true)
 		if ((item_index = GetPlayerWeaponSlot(client, i)) != -1)
 		{
 			RemovePlayerItem(client, item_index);
+			AcceptEntityInput(item_index, "Kill");
 		}
-		if (equip)
-		{
-			CS_EquipKnife(client);
-		}
+	}
+	
+	if (equip)
+	{
+		CS_EquipKnife(client);
 	}
 
 	return true;
@@ -439,7 +441,7 @@ stock GetNumAlive(team)
 
 stock CS_EquipKnife(client)
 {
-	ClientCommand(client, "slot3");
+	FakeClientCommand(client, "use weapon_knife");
 }
 
 
