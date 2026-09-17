@@ -6,7 +6,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.3.1"
+#define PLUGIN_VERSION "1.3.4"
 
 #define JOINSTATE_PICKING_CLASS 2
 
@@ -82,8 +82,7 @@ public void OnClientDisconnect(int client)
 public void OnHalfTime()
 {
 	g_bLive = false;
-
-	CreateTimer(0.3, Timer_HalftimePushMenus, _, TIMER_FLAG_NO_MAPCHANGE);
+	g_bMatchLive = true;
 
 	Call_StartForward(g_fOnHalftimeSwap);
 	Call_Finish();
@@ -92,6 +91,44 @@ public void OnHalfTime()
 public void Warmod_OnHalfSwap()
 {
 	g_bSwapSeen = true;
+	g_bLive = false;
+	g_bMatchLive = true;
+
+	// delay so the engine finishes team reassignment before we read GetClientTeam()
+	CreateTimer(0.1, Timer_ExecuteSwapMenus, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_ExecuteSwapMenus(Handle timer)
+{
+	if (!HelperEnabled() || g_bLive)
+	{
+		return Plugin_Stop;
+	}
+
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
+		{
+			if (IsPlayerAlive(i))
+			{
+				ForcePlayerSuicide(i);
+			}
+
+			if (HasEntProp(i, Prop_Send, "m_iClass"))
+			{
+				SetEntProp(i, Prop_Send, "m_iClass", 0);
+			}
+			if (HasEntProp(i, Prop_Send, "m_iJoiningState"))
+			{
+				SetEntProp(i, Prop_Send, "m_iJoiningState", JOINSTATE_PICKING_CLASS);
+			}
+
+			g_bWaitingForClass[i] = true;
+
+			DisplayClassMenuSafe(i);
+		}
+	}
+	return Plugin_Stop;
 }
 
 public void OnLiveOn3()
@@ -113,6 +150,7 @@ public void OnEndMatch()
 public void Warmod_OnLiveStarting()
 {
 	g_bLive = true;
+	g_bMatchLive = true;
 	ClearAllWaiting();
 	g_bSwapSeen = false;
 }
@@ -186,11 +224,35 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 	int old_team = event.GetInt("oldteam");
 	int new_team = event.GetInt("team");
 
-	if (old_team > 1 && new_team > 1 && old_team != new_team)
+	if (old_team == new_team)
 	{
-		g_bSwapSeen = true;
+		return;	// engine team-confirmation fire, not a real transition
+	}
+
+	if (new_team > 1)
+	{
+		if (IsPlayerAlive(client) && !g_bWaitingForClass[client])
+		{
+			return;	// alive and already picked - engine finalizing respawn/transition
+		}
+
 		g_bWaitingForClass[client] = true;
-		CreateTimer(0.2, Timer_DelayShowMenu, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+
+		if (HasEntProp(client, Prop_Send, "m_iClass"))
+		{
+			SetEntProp(client, Prop_Send, "m_iClass", 0);
+		}
+		if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+		{
+			SetEntProp(client, Prop_Send, "m_iJoiningState", JOINSTATE_PICKING_CLASS);
+		}
+
+		if (IsPlayerAlive(client))
+		{
+			ForcePlayerSuicide(client);
+		}
+
+		DisplayClassMenuSafe(client);
 	}
 }
 
@@ -209,54 +271,10 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 
 	if (g_bWaitingForClass[client])
 	{
-		CreateTimer(0.05, Timer_PrematureSpawnFix, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
-	}
-}
-
-public Action Timer_PrematureSpawnFix(Handle timer, int userid)
-{
-	int client = GetClientOfUserId(userid);
-	if (client > 0 && IsClientInGame(client) && !g_bLive && g_bWaitingForClass[client])
-	{
-		if (IsPlayerAlive(client))
-		{
-			ForcePlayerSuicide(client);
-		}
+		// same-frame slay: the engine must not keep a spawn that skipped class pick
+		ForcePlayerSuicide(client);
 		DisplayClassMenuSafe(client);
 	}
-	return Plugin_Stop;
-}
-
-public Action Timer_DelayShowMenu(Handle timer, int userid)
-{
-	int client = GetClientOfUserId(userid);
-	if (client > 0 && IsClientInGame(client) && !g_bLive && g_bWaitingForClass[client])
-	{
-		DisplayClassMenuSafe(client);
-	}
-	return Plugin_Stop;
-}
-
-public Action Timer_HalftimePushMenus(Handle timer)
-{
-	if (!HelperEnabled() || g_bLive)
-	{
-		return Plugin_Stop;
-	}
-	if (!g_bSwapSeen)
-	{
-
-		return Plugin_Stop;
-	}
-	for (int i = 1; i <= MaxClients; i++)
-	{
-
-		if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1 && !g_bLive && (!IsPlayerAlive(i) || g_bWaitingForClass[i]))
-		{
-			DisplayClassMenuSafe(i);
-		}
-	}
-	return Plugin_Stop;
 }
 
 // Command Listeners
@@ -296,6 +314,7 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 		if (g_bMatchLive)
 		{
 			// Block switching to opponent team, spectators or auto-assign (0 / 1 / 5)
+
 			if (target_team != current_team && (target_team == CS_TEAM_T || target_team == CS_TEAM_CT || target_team == 1 || target_team == 0 || target_team == 5))
 			{
 				PrintToChat(client, "\x04<\x01WarMod\x04>\x01  You cannot change teams during the match.");
@@ -303,6 +322,7 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 			}
 
 			// Re-selecting current team
+
 			if (target_team == current_team)
 			{
 				if (!g_bLive)
@@ -312,7 +332,7 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 				return Plugin_Handled;
 			}
 		}
-		else // Warmup mode
+		else
 		{
 			if (target_team == current_team)
 			{
@@ -332,13 +352,47 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 		return Plugin_Continue;
 	}
 
+	// Player has chosen a class - they are no longer waiting
+
 	if (g_bWaitingForClass[client])
 	{
 		g_bWaitingForClass[client] = false;
-		// Respawn authority belongs to warmod.sp (Timer_WarmupRespawn);
-		// helper strictly recovers the VGUI class menu. No respawn here.
+	}
+
+	// Always respawn a dead player who just picked a class outside of live play.
+	// Not gated on g_bWaitingForClass: a state-reset forward can clear that flag
+	// while the class menu is still open on the client, which used to leave the
+	// player dead forever after choosing a character.
+
+	if (!g_bLive && GetClientTeam(client) > 1 && !IsPlayerAlive(client))
+	{
+		CreateTimer(0.2, Timer_RespawnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+		// safety net retry in case the engine ignored the first respawn
+		CreateTimer(0.8, Timer_RespawnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 	}
 	return Plugin_Continue;
+}
+
+public Action Timer_RespawnClassChosen(Handle timer, int userid)
+{
+	int client = GetClientOfUserId(userid);
+
+	if (client <= 0 || !IsClientInGame(client) || g_bLive || GetClientTeam(client) <= 1 || IsPlayerAlive(client))
+	{
+		return Plugin_Stop;
+	}
+
+	// Only spawn players who actually chose a class (mirrors the core
+	// Timer_WarmupRespawn guard so nobody is spawned class-less)
+
+	if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
+	{
+		return Plugin_Stop;
+	}
+
+	CS_RespawnPlayer(client);
+
+	return Plugin_Stop;
 }
 
 // Safe Display Engine
@@ -356,21 +410,21 @@ void DisplayClassMenuSafe(int client)
 		return;
 	}
 
-	// 1. Reset m_iClass netprop so the engine accepts a new selection
+	// Reset m_iClass netprop so the engine accepts a new selection
 
 	if (HasEntProp(client, Prop_Send, "m_iClass"))
 	{
 		SetEntProp(client, Prop_Send, "m_iClass", 0);
 	}
 
-	// 2. Set joining state to picking class
+	// Set joining state to picking class
 
 	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
 	{
 		SetEntProp(client, Prop_Send, "m_iJoiningState", JOINSTATE_PICKING_CLASS);
 	}
 
-	// 3. Clean KeyValues payload without MOTD parameters
+	// Clean KeyValues payload without MOTD parameters
 
 	KeyValues kv = new KeyValues("data");
 	if (team == CS_TEAM_T)
