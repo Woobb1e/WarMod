@@ -1,4 +1,4 @@
-# WarMod & WarMod Manager `1.8.3` `Beta`
+# WarMod & WarMod Manager `1.8.4` `Beta`
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
@@ -30,6 +30,7 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |-- warmod_damage_info.sp 
     |   |   |-- warmod_manager_captain.sp 
     |   |   |-- warmod_manager_ask.sp 
+    |   |   |-- warmod_manager_endmapvote.sp 
     |   |   |-- include/warmod.inc
     |   |-- translations/
     |       |-- warmod.phrases.txt
@@ -206,6 +207,7 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_captains_auto_select_time` | `30` | Time for Auto select Captains |
 | `wm_captains_watermelon_throw` | `0` | Watermelon throw just for Fun |
 | `wm_replace_allow_ask` | `1` | Allow to replace Spectator |
+| `wm_endmatch_votemap` | `1` | vote for the next map at the end of a match |
 
 ### Files & Internal
 
