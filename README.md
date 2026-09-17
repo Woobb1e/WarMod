@@ -107,7 +107,7 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `!pwd` / `!pw` | Set or show password (`PASSWORD` flag) |
 | `!wm_bot_ready` | Force bots ready |
 | `!wm_bot_respawn` | Respawn dead bots (skips class-less) |
-| `wm_auto_half_live [now]` / `wmahl [now]` | Arm halftime auto-LO3 (only when `wm_ready_system 0/1`; `now` skips the 10 s minimum) |
+| `wm_auto_half_live` / `wmahl` | Arm halftime auto-LO3 (only when `wm_ready_system 0/1`; `now` skips the 10 s minimum) |
 | `!warmix` / `!wm` | Setup menu |
 | `sm_warmix_mode 0/1` | Mode: `0` WarMod, `1` Mix |
 | `sm_warmix_disc 0/1/2` | `0` 5v5, `1` 2v2, `2` 1v1 |
