@@ -145,7 +145,7 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_auto_swap_delay` | `3` | Seconds before swap |
 | `wm_half_delay` | `1` | Restart seconds (below swap delay) |
 | `wm_liveguard_enable` | `1` | Halftime AFK kick |
-| `wm_liveguard_time` | `30` | Seconds before kick |
+| `wm_liveguard_time` | `20` | Seconds before kick |
 | `wm_liveguard_ban_time` | `0` | `0` kick only, else ban minutes |
 
 ### Knife
