@@ -20,7 +20,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.4.2"
+#define PLUGIN_VERSION "1.4.3"
 
 // Provided by warmod.sp (optional - LiveGuard still loads if warmod is missing)
 
@@ -46,7 +46,7 @@ public Plugin myinfo =
 ConVar g_cvEnable;
 ConVar g_cvTime;
 ConVar g_cvBanTime;
-ConVar g_cvHalfAutoLive;
+ConVar g_cvReadySystem;
 
 Handle g_hCheckTimer = INVALID_HANDLE;
 int g_iTicks[MAXPLAYERS + 1];
@@ -62,8 +62,9 @@ public void OnPluginStart()
 	g_cvTime = CreateConVar("wm_liveguard_time", "30", "Countdown seconds before kick/ban for unpicked players", FCVAR_NOTIFY, true, 5.0, true, 120.0);
 	g_cvBanTime = CreateConVar("wm_liveguard_ban_time", "0", "0 = kick only, >0 = ban duration in minutes", FCVAR_NOTIFY, true, 0.0, true, 10080.0);
 
-	// Core cvar - may not exist yet if warmod loads after us (resolved lazily)
-	g_cvHalfAutoLive = FindConVar("wm_half_auto_live");
+	// Core cvar
+
+	g_cvReadySystem = FindConVar("wm_ready_system");
 }
 
 public void OnMapStart()
@@ -291,11 +292,11 @@ void MaybeForceLive()
 	{
 		return;
 	}
-	if (g_cvHalfAutoLive == null)
+	if (g_cvReadySystem == null)
 	{
-		g_cvHalfAutoLive = FindConVar("wm_half_auto_live");
+		g_cvReadySystem = FindConVar("wm_ready_system");
 	}
-	if (g_cvHalfAutoLive == null || !g_cvHalfAutoLive.BoolValue)
+	if (g_cvReadySystem == null || g_cvReadySystem.IntValue == 2)
 	{
 		return;
 	}
@@ -325,6 +326,5 @@ void ResetState()
 
 public int Handler_DoNothing(Menu menu, MenuAction action, int param1, int param2)
 {
-	/* Do nothing */
 	return 0;
 }
