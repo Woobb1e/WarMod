@@ -1,5 +1,5 @@
 
-# WarMod & WarMod Manager `1.8.0` Beta 
+# WarMod & WarMod Manager `1.8.3` Beta 
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
@@ -173,7 +173,6 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `wm_active` | `1` | Master switch |
 | `wm_rcon_only` | `0` | Admin cmds RCON only |
 | `wm_global_chat` | `1` | `@` global chat |
-| `wm_lock_teams` | `1` | Lock teams in match |
 | `wm_team_target` | `1` | Halftime class menu control |
 | `wm_round_money` | `1` | Show teammates money |
 | `wm_ingame_scores` | `1` | Scores at round end |
