@@ -1,5 +1,4 @@
-
-# WarMod & WarMod Manager `1.8.3` Beta 
+# WarMod & WarMod Manager `1.8.3`
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
@@ -7,6 +6,7 @@
 | :--- | :--- |
 | SourceMod | `1.11+` |
 | ClientMod API | required (`clientmod` + `multicolors` includes for chat colors) |
+| Game | Counter-Strike: Source v34 |
 
 Copy the `Warmod - woobbie` folder content into `cstrike/`.
 
@@ -58,50 +58,56 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
             |-- ruleset_global.cfg
 ```
 
----
-
 ## Players
+
+Chat with `!` (or `/` or `.`). Team chat variants work too.
 
 | Chat | Action |
 | :--- | :--- |
 | `!ready` / `!rdy` / `!r` | Mark yourself ready |
 | `!unready` / `!notready` / `!unrdy` / `!notrdy` / `!ur` / `!nr` | Mark yourself not ready |
 | `!scores` / `!score` / `!s` | Show match score |
-| `!info` / `!i` | Show ready panel |
-| `!help` | Show help |
+| `!info` / `!i` | Show ready panel (private, needs `wm_show_info 1`) |
+| `!ask` / `!replace` | repalce with player on spec |
+
+Console commands (any player):
+
+| Command | Action |
+| :--- | :--- |
+| `score` | Print score (console) |
+| `wm_version` | Print version (console) |
+| `wm_cash` | Show teammates money |
+| `wm_readylist` / `wmrl` | List ready players |
 
 ---
 
 ## Admins
 
-Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
+Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 
 | Command | Action |
 | :--- | :--- |
-| `!lo3` / `!forcestart` / `!fs` | Start match now |
+| `!lo3` / `!forcestart` / `!fs` | Start match now (bypasses ready count) |
 | `!knife` / `!ko3` | Start knife round |
 | `!cancelknife` / `!ck` | Cancel knife round |
-| `!notlive` / `!nl` / `!cancelhalf` / `!ch` | Half not live |
-| `!cancelmatch` / `!cm` | Cancel match |
+| `!notlive` / `!nl` / `!cancelhalf` / `!ch` | Half not live, restart round |
+| `!cancelmatch` / `!cm` | Cancel match, back to warmup |
 | `!forceend` / `!fe` | End match now |
-| `!readyon` / `!ron` | Ready system on |
+| `!readyon` / `!ron` | Ready system on (blocked during knife round) |
 | `!readyoff` / `!roff` | Ready system off |
-| `!readyup` / `!ru` | Toggle ready system |
+| `!readyup` / `!ru` | Toggle ready system (blocked during knife round) |
 | `!forceallready` / `!far` | All players ready |
 | `!forceallunready` / `!faur` | All players not ready |
 | `!t <name>` | Set T team name |
 | `!ct <name>` | Set CT team name |
-| `!swap` | Swap all players |
-| `!minready <n>` | Ready players needed |
-| `!maxrounds <n>` | Rounds before swap |
-| `!active` | Toggle WarMod on/off |
+| `!swap` | Swap all players (manual, no score save) |
+| `!minready <n>` | Ready players needed (`wm_min_ready`) |
+| `!maxrounds <n>` | Rounds before swap (`wm_max_rounds`) |
+| `!active` | Toggle WarMod on/off (`wm_active`) |
 | `!pwd` / `!pw` | Set or show password (`PASSWORD` flag) |
 | `!wm_bot_ready` | Force bots ready |
-| `!wm_bot_respawn` | Respawn dead bots |
-| `!score` | Print score (console) |
-| `!wm_version` | Print version (console) |
-| `!wm_cash` | Show teammates money |
-| `!wm_readylist` / `!wmrl` | List ready players |
+| `!wm_bot_respawn` | Respawn dead bots (skips class-less) |
+| `wm_auto_half_live [now]` / `wmahl [now]` | Arm halftime auto-LO3 (only when `wm_ready_system 0/1`; `now` skips the 10 s minimum) |
 | `!warmix` / `!wm` | Setup menu |
 | `sm_warmix_mode 0/1` | Mode: `0` WarMod, `1` Mix |
 | `sm_warmix_disc 0/1/2` | `0` 5v5, `1` 2v2, `2` 1v1 |
@@ -109,7 +115,6 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `sm_warmix_loadcfg` | Reload menu settings |
 | `sm_warmix_save` | Save menu settings |
 | `sm_warmix_status` | Show menu settings |
-| `wm_reload_damage_colors` | Reload damage colors (console) |
 
 ---
 
@@ -128,16 +133,17 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `wm_overtime` | `1` | `0` off, `1` MR, `2` sudden death |
 | `wm_overtime_max_rounds` | `3` | Overtime rounds |
 | `wm_overtime_start_money` | `10000` | Overtime money |
+| `wm_match_config` | `warmod/ruleset_mr15.cfg` | Match config file |
 
-### Halftime
+### Halftime / Ready
 
 | CVar | Default | Action |
 | :--- | :--- | :--- |
+| `wm_ready_system` | `2` | `0` off, `1` warmup only, `2` warmup + halftimes wait for `.ready` |
+| `wm_half_auto_live` | `1` / `0` (`ruleset_global.cfg`) | Auto-LO3 after swap once all players respawned (modes `0`/`1` only) |
 | `wm_auto_swap` | `1` | Swap at halftime |
 | `wm_auto_swap_delay` | `3` | Seconds before swap |
 | `wm_half_delay` | `1` | Restart seconds (below swap delay) |
-| `wm_half_auto_ready` | `1` | Ready at half end |
-| `wm_half_auto_live` | `0` | Auto start 2nd half |
 | `wm_liveguard_enable` | `1` | Halftime AFK kick |
 | `wm_liveguard_time` | `30` | Seconds before kick |
 | `wm_liveguard_ban_time` | `0` | `0` kick only, else ban minutes |
@@ -148,14 +154,13 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | :--- | :--- | :--- |
 | `wm_auto_knife` | `0` | Knife before live |
 | `wm_knife_hegrenade` | `0` | HE on knife round |
-| `wm_knife_flashbang` | `0` | Flashbangs on knife round |
+| `wm_knife_flashbang` | `0` | Flashbangs on knife round (`0`-`2`) |
 | `wm_knife_smokegrenade` | `0` | Smoke on knife round |
 
-### Ready
+### Ready display
 
 | CVar | Default | Action |
 | :--- | :--- | :--- |
-| `wm_auto_ready` | `1` | Ready on map change |
 | `wm_show_info` | `1` | Allow `!info` panel |
 
 ### Record
@@ -173,14 +178,15 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `wm_active` | `1` | Master switch |
 | `wm_rcon_only` | `0` | Admin cmds RCON only |
 | `wm_global_chat` | `1` | `@` global chat |
-| `wm_team_target` | `1` | Halftime class menu control |
+| `wm_team_target` | `1` | Helper team-lock authority (full match lock, class menu on re-select) |
+| `wm_helper_enable` | `1` | Helper plugin master switch |
 | `wm_round_money` | `1` | Show teammates money |
 | `wm_ingame_scores` | `1` | Scores at round end |
-| `wm_damage` | `1` | `0` off, `1` on death, `2` round end |
+| `wm_damage` | `1` | `0` removed, `1` on death, `2` delayed to round end |
 | `wm_warmup_respawn` | `1` | Respawn in warmup |
 | `wm_auto_kick_team` | `0` | Kick losing team |
 | `wm_auto_kick_delay` | `10` | Kick wait seconds |
-| `wm_bot_count` | `0` (`1` in ruleset_global.cfg) | Count bots as ready |
+| `wm_bot_count` | `0` | Count bots as ready (`1` in shipped `ruleset_global.cfg`) |
 | `wm_block_nightvision` | `1` | Block nightvision |
 | `wm_block_warm_up_grenades` | `0` | Block warmup nades |
 | `wm_bomb_frags` | `0` | 3 pts for plant boom |
@@ -191,20 +197,20 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `wm_remove_ragdoll_delay` | `2` | Body remove delay |
 | `wm_remove_deathcam` | `1` | Switch view on death |
 | `wm_remove_deathcam_delay` | `1.4` | View switch delay |
-| `wm_join_respawn_wait` | `0` | Respawn wait for class pick |
 | `wm_modifiers` | `1` | Green RCON, short team say |
 | `wm_hostname_info` | `1` | Dynamic hostname |
+| `wm_cvar_hide` | `1` | Hide `server_cvar` chat notifications (engine-level Pre-hook) |
+| `wm_live_override` | `1` | Internal LO3 execution instead of `wm_live_config` (wait fix) |
+| `wm_live_override_knife` | `1` | Same for knife (`wm_knife_config`) |
 | `wm_captains_enable` | `1` | Enable or Disable 0 Captains |
 | `wm_captains_auto_select_time` | `30` | Time for Auto select Captains |
 | `wm_captains_watermelon_throw` | `0` | Watermelon throw just for Fun |
 | `wm_replace_allow_ask` | `1` | Allow to replace Spectator |
-| `wm_replace_ask_command` | `ask` | Command /ask !ask .ask |
 
 ### Files & Internal
 
 | CVar | Default | Action |
 | :--- | :--- | :--- |
-| `wm_match_config` | `warmod/ruleset_mr15.cfg` | Match config file |
 | `wm_live_config` | `warmod/on_match_lo3.cfg` | LO3 config file |
 | `wm_knife_config` | `warmod/on_match_ko3.cfg` | KO3 config file |
 | `wm_reset_config` | `warmod/on_match_end.cfg` | End config file |
@@ -216,15 +222,13 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag.
 | `wm_status` | `0` | Match status (auto) |
 | `wm_t_score` | `0` | T score (auto) |
 | `wm_ct_score` | `0` | CT score (auto) |
-| `wm_t` | `TERRORISTS` | Starting T name (auto) |
-| `wm_ct` | `COUNTER-TERRORISTS` | Starting CT name (auto) |
+| `wm_t` | `Terrorists` | Starting T name (auto) |
+| `wm_ct` | `Counter-Terrorists` | Starting CT name (auto) |
 | `wm_table_name` | `wm_results` | MySQL table |
 | `wm_upload_results` | `0` | MySQL upload |
-| `wm_stats_enabled` | `1` | Stats logging |
+| `wm_stats_enabled` | `1` | Stats logging (`0` in shipped `on_map_load.cfg`) |
 | `wm_stats_method` | `2` | `0` udp, `1` file, `2` both |
 | `wm_stats_trace` | `0` | Log player positions |
 | `wm_stats_trace_delay` | `5` | Position log delay |
 
 ---
-
-
