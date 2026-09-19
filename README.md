@@ -6,7 +6,7 @@
 | :--- | :--- |
 | SourceMod | `1.11+` |
 | ClientMod API | required (`clientmod` + `multicolors` includes for chat colors) |
-| Game | Counter-Strike: Source v34 |
+| Game | `CS:S V34 Vanilla`   `CS:S ClientMod` |
 
 Copy the `Warmod - woobbie` folder content into `cstrike/`.
 
@@ -125,9 +125,6 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 
 | CVar | Default | Action |
 | :--- | :--- | :--- |
-| `wm_min_ready` | `10` | Ready players needed |
-| `wm_max_rounds` | `15` | Rounds before swap |
-| `wm_max_players` | `10` | Max players both teams (`0` unlimited) |
 | `wm_require_names` | `0` | Need `!t` / `!ct` before LO3 |
 | `wm_score_mode` | `1` | `1` best of, `2` first to |
 | `wm_play_out` | `0` | Finish all rounds anyway |
@@ -205,7 +202,6 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_live_override_knife` | `1` | Same for knife (`wm_knife_config`) |
 | `wm_captains_enable` | `1` | Enable or Disable 0 Captains |
 | `wm_captains_auto_select_time` | `30` | Time for Auto select Captains |
-| `wm_captains_watermelon_throw` | `0` | Watermelon throw just for Fun |
 | `wm_replace_allow_ask` | `1` | Allow to replace Spectator |
 | `wm_endmatch_votemap` | `1` | vote for the next map at the end of a match |
 
