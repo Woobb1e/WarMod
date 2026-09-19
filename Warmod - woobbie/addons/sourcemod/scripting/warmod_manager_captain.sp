@@ -10,7 +10,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.2.0"
+#define PLUGIN_VERSION "2.3.0"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 ConVar g_cvCaptainsMod;
@@ -23,6 +23,7 @@ int g_iCaptainT = 0;
 int g_iCaptainCT = 0;
 int g_iWinner = 0;
 int g_iLoser = 0;
+int g_iReadyCountdown = 30;
 
 int g_iLastChoose = 0;
 
@@ -31,8 +32,9 @@ bool g_bCaptainsChosen = false;
 bool g_bCaptainsPlayed = false;
 bool g_bKnifeRoundInProgress = false; 
 bool g_b1v1FightLive = false;
+bool g_bReadyPhaseActive = false;
 int g_iAutoSelectCountdown = -1;
-int g_iCaptainRestartStep = 0;
+int g_iFightRound = 0;
 
 bool g_bPlayerReady[MAXPLAYERS + 1];
 Handle g_hReadyTimer = null;
@@ -115,7 +117,8 @@ void Captains_ResetState()
     g_iLoser = 0;
     g_iAutoSelectCountdown = -1;
     g_iLastChoose = 0;
-    g_iCaptainRestartStep = 0;
+    g_iFightRound = 0;
+    g_bReadyPhaseActive = false;
     g_bCaptainsChosen = false;
     g_bCaptainsModeActive = false;
     g_bCaptainsPlayed = false;
@@ -398,22 +401,31 @@ public Action Command_Buy(int client, const char[] command, int args)
 
 public Action Command_Say(int client, const char[] command, int args)
 {
-    if (!g_bCaptainsChosen || client == 0 || !IsClientInGame(client))
+    if (client == 0 || !IsClientInGame(client))
         return Plugin_Continue;
         
     char text[32];
     GetCmdArgString(text, sizeof(text));
     StripQuotes(text);
     
-    if (StrEqual(text, "/r", false) || StrEqual(text, ".ready", false) || StrEqual(text, "!ready", false))
-        g_bPlayerReady[client] = true;
-    else if (StrEqual(text, "/ur", false) || StrEqual(text, ".unready", false) || StrEqual(text, "!unready", false))
-        g_bPlayerReady[client] = false;
+    if (g_bReadyPhaseActive)
+    {
+        if (StrEqual(text, "/r", false) || StrEqual(text, ".ready", false) || StrEqual(text, "!ready", false) ||
+            StrEqual(text, ".rdy", false) || StrEqual(text, "!rdy", false) || StrEqual(text, "/rdy", false))
+        {
+            g_bPlayerReady[client] = true;
+            CheckAndLaunchKnifeRound();
+            return Plugin_Handled;
+        }
+        else if (StrEqual(text, "/ur", false) || StrEqual(text, ".unready", false) || StrEqual(text, "!unready", false))
+        {
+            g_bPlayerReady[client] = false;
+            return Plugin_Handled;
+        }
+    }
 
     return Plugin_Continue;
 }
-
-public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast) {}
 
 public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 {
@@ -502,6 +514,29 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
             CreateTimer(0.1, Timer_ForceMoneyZero, GetClientUserId(client));
         }
     }
+}
+
+public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
+{
+    // Only the 1v1 captain fight counts arena rounds here.
+    if (!g_bCaptainsModeActive || g_iWinner != 0 || g_iLoser != 0) return;
+
+    // "Fight on 1/2/3": on EVERY restart round the two captains TRADE the
+    // two arena spots. Counting rounds on round_start (instead of trusting
+    // the restart timers) makes the swap deterministic - no timer/spawn race.
+    g_iFightRound++;
+
+    TeleportSingleCaptain(g_iCaptainT);
+    TeleportSingleCaptain(g_iCaptainCT);
+}
+
+bool Captains_ShouldSwapSides()
+{
+    // Round 0 = captains just joined        -> normal spots
+    // Round 1 = "Fight on 1"  (restart 1)   -> SWAP
+    // Round 2 = "Fight on 2"  (restart 2)   -> swap back
+    // Round 3 = "Fight on 3"  (LIVE round)  -> SWAP, fight runs on swapped spots
+    return (g_iFightRound > 0 && (g_iFightRound % 2) == 1);
 }
 
 public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
@@ -753,16 +788,157 @@ void Captains_StartMatchPhase()
 {
     g_bCaptainsModeActive = false;
     g_bCaptainsChosen = true;
-    g_bKnifeRoundInProgress = true; 
-    
-    CPrintToChatAll("%s %t", PREFIX, "Draft Finished Knife");
-    CreateTimer(1.0, Timer_ExecuteWarModKnife);
+
+    CreateTimer(1.0, Timer_StartReadyPhaseDelay, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
-public Action Timer_ExecuteWarModKnife(Handle timer)
+public Action Timer_StartReadyPhaseDelay(Handle timer)
 {
-    ServerCommand("ko3"); 
+    StartCaptainReadyPanel();
     return Plugin_Stop;
+}
+
+void StartCaptainReadyPanel()
+{
+    g_bReadyPhaseActive = true;
+    g_iReadyCountdown = 30;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        g_bPlayerReady[i] = false;
+        SyncCoreReadyPanel(i, false);
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
+        {
+            CancelClientMenu(i);
+            ShowCaptainReadyMenu(i);
+        }
+    }
+
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
+    g_hReadyTimer = CreateTimer(1.0, Timer_ReadyCountdownCheck, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+}
+
+void SyncCoreReadyPanel(int client, bool ready)
+{
+    // Mirror Accept/Decline into the CORE ready list (warmod.sp
+    // g_player_list) so the "!info" ready panel shows the player as
+    // READY. Panel flag only - never triggers CheckReady/auto-knife.
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_SetPlayerReady") == FeatureStatus_Available)
+    {
+        Warmod_SetPlayerReady(client, ready);
+    }
+}
+
+void ShowCaptainReadyMenu(int client)
+{
+    if (client <= 0 || !IsClientInGame(client)) return;
+
+    Menu menu = new Menu(Handler_CaptainReadyMenu);
+    
+    char buffer[128];
+    Format(buffer, sizeof(buffer), "%T\n ", "ReadyMenu_Title", client);
+    menu.SetTitle(buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "ReadyMenu_Accept", client);
+    menu.AddItem("ready", buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "ReadyMenu_Decline", client);
+    menu.AddItem("unready", buffer);
+    
+    menu.ExitButton = false;
+    CancelClientMenu(client);
+    menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int Handler_CaptainReadyMenu(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_Select)
+    {
+        char info[16];
+        menu.GetItem(param2, info, sizeof(info));
+        
+        if (StrEqual(info, "ready"))
+        {
+            g_bPlayerReady[param1] = true;
+            SyncCoreReadyPanel(param1, true);
+            CheckAndLaunchKnifeRound();
+        }
+        else
+        {
+            g_bPlayerReady[param1] = false;
+            SyncCoreReadyPanel(param1, false);
+        }
+    }
+    else if (action == MenuAction_End)
+    {
+        delete menu;
+    }
+    return 0;
+}
+
+public Action Timer_ReadyCountdownCheck(Handle timer)
+{
+    if (g_iReadyCountdown > 0)
+    {
+        g_iReadyCountdown--;
+        return Plugin_Continue;
+    }
+
+    StartKnifeRoundDirectly();
+    return Plugin_Stop;
+}
+
+bool CheckAllPlayersReady()
+{
+    int required = 0;
+    int ready = 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
+        {
+            required++;
+            if (g_bPlayerReady[i]) ready++;
+        }
+    }
+
+    return (required > 0 && ready >= required);
+}
+
+void CheckAndLaunchKnifeRound()
+{
+    if (CheckAllPlayersReady())
+    {
+        StartKnifeRoundDirectly();
+    }
+}
+
+void StartKnifeRoundDirectly()
+{
+    g_bReadyPhaseActive = false;
+
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i)) CancelClientMenu(i);
+    }
+
+    g_bKnifeRoundInProgress = true;
+
+    ServerCommand("ko3");
 }
 
 public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
@@ -868,12 +1044,12 @@ public int Handler_KnifeVote(Menu menu, MenuAction action, int param1, int param
     {
         if (param2 == MenuCancel_Interrupted)
         {
-            CreateTimer(1.0, Timer_ReopenVoteMenu, param1);
+            CreateTimer(0.5, Timer_ReopenVoteMenu, param1);
         }
         else
         {
             CPrintToChatAll("%s %t", PREFIX, "Knife Vote Stay Chosen");
-            CreateTimer(2.0, Timer_ForceLive);
+            CreateTimer(1.0, Timer_ForceLive);
         }
     }
     else if (action == MenuAction_End)
@@ -941,11 +1117,11 @@ void TeleportSingleCaptain(int client)
 
     if (GetMapArenaPositions(mapName, posT, angT, posCT, angCT))
     {
-        posT[2] += 10.0;
-        posCT[2] += 10.0;
+        posT[2] += 30.0;
+        posCT[2] += 30.0;
         float vZero[3] = {0.0, 0.0, 0.0};
 
-        if (g_iCaptainRestartStep == 1 || g_iCaptainRestartStep == 3)
+        if (Captains_ShouldSwapSides())
         {
             if (team == 2) TeleportEntity(client, posCT, angCT, vZero);
             else if (team == 3) TeleportEntity(client, posT, angT, vZero);
@@ -966,37 +1142,34 @@ void Captains_Start1v1Fight()
 {
     g_iAutoSelectCountdown = -1;
     g_b1v1FightLive = false;
-    g_iCaptainRestartStep = 1;
+    g_iFightRound = 0;
     
     ServerCommand("mp_freezetime 0");
     
-    CreateTimer(0.5, Timer_CaptainRestart1, _, TIMER_FLAG_NO_MAPCHANGE);
-    CreateTimer(1.5, Timer_CaptainRestart2, _, TIMER_FLAG_NO_MAPCHANGE);
-    CreateTimer(2.5, Timer_CaptainRestart3, _, TIMER_FLAG_NO_MAPCHANGE);
-    CreateTimer(3.5, Timer_CaptainFightGoLive, _, TIMER_FLAG_NO_MAPCHANGE);
+    CreateTimer(1.0, Timer_CaptainRestart1, _, TIMER_FLAG_NO_MAPCHANGE);
+    CreateTimer(2.5, Timer_CaptainRestart2, _, TIMER_FLAG_NO_MAPCHANGE);
+    CreateTimer(3.5, Timer_CaptainRestart3, _, TIMER_FLAG_NO_MAPCHANGE);
+    CreateTimer(4.5, Timer_CaptainFightGoLive, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
 public Action Timer_CaptainRestart1(Handle timer)
 {
-    g_iCaptainRestartStep = 1;
     ServerCommand("mp_restartgame 1");
-    ServerCommand("mp_freezetime 3");
+    ServerCommand("mp_freezetime 0");
     CPrintToChatAll("%s %t", PREFIX, "Fight On 1");
     return Plugin_Stop;
 }
 
 public Action Timer_CaptainRestart2(Handle timer)
 {
-    g_iCaptainRestartStep = 2;
     ServerCommand("mp_restartgame 1");
-    ServerCommand("mp_freezetime 3");
+    ServerCommand("mp_freezetime 0");
     CPrintToChatAll("%s %t", PREFIX, "Fight On 2");
     return Plugin_Stop;
 }
 
 public Action Timer_CaptainRestart3(Handle timer)
 {
-    g_iCaptainRestartStep = 3;
     ServerCommand("mp_freezetime 5");
     ServerCommand("mp_restartgame 1");
     CPrintToChatAll("%s %t", PREFIX, "Fight On 3");
@@ -1005,7 +1178,6 @@ public Action Timer_CaptainRestart3(Handle timer)
 
 public Action Timer_CaptainFightGoLive(Handle timer)
 {
-    g_iCaptainRestartStep = 0;
     g_b1v1FightLive = true;
     CPrintToChatAll("%s %t", PREFIX, "Battle Begin");
     return Plugin_Stop;
