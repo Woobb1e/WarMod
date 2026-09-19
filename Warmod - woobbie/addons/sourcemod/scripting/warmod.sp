@@ -216,6 +216,7 @@ public APLRes:AskPluginLoad2(Handle:myself, bool:late, String:error[], err_max)
 	CreateNative("Warmod_ForceLive", Native_ForceLive);
 	CreateNative("Warmod_CancelHalfAutoLive", Native_CancelHalfAutoLive);
 	CreateNative("Warmod_GetLoserTeam", Native_GetLoserTeam);
+	CreateNative("Warmod_SetPlayerReady", Native_SetPlayerReady);
 	return APLRes_Success;
 }
 
@@ -6077,6 +6078,28 @@ public Native_ForceLive(Handle:plugin, numParams)
 public Native_GetLoserTeam(Handle:plugin, numParams)
 {
 	return GetLoserTeam();
+}
+
+
+/* Native_SetPlayerReady */
+
+public Native_SetPlayerReady(Handle:plugin, numParams)
+{
+    new client = GetNativeCell(1);
+    new bool:ready = bool:GetNativeCell(2);
+
+    if (client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
+    {
+        return 0;
+    }
+
+    /* Panel flag ONLY - do NOT call ReadyServ()/CheckReady() from here:
+       the captains ready menu would then race the core auto-knife and
+       double-trigger the knife round. The !info ready panel reads
+       g_player_list directly, so setting the flag is all it needs. */
+    g_player_list[client] = ready ? PLAYER_READY : PLAYER_UNREADY;
+
+    return 1;
 }
 
 /* Native_CancelHalfAutoLive */
