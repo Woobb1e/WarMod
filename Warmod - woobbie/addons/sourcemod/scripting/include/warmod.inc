@@ -111,6 +111,21 @@ true = turn the ready system on
 native bool Warmod_SetReadySystem(bool enable);
 
 
+
+/*********************************************************
+ *  set the ready-up flag of a player in the core ready list
+ *  (this is what the "!info" ready panel displays). Sets the
+ *  panel flag only - it does NOT run CheckReady(), so it can
+ *  never auto-trigger the knife round / live.
+ *  Provided by the warmod core plugin; optional native.
+ *
+ * @param client    client index (in-game, not a bot)
+ * @param ready     true = ready, false = not ready
+ * @return          true on success, false on invalid client
+ *********************************************************/
+native bool Warmod_SetPlayerReady(int client, bool ready);
+
+
 /*********************************************************
  *  launch warmup: enable the ready system and show the ready panel
  *  provided by the warmod core plugin
