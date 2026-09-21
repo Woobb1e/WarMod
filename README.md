@@ -43,7 +43,6 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |-- cfg/
         |-- autoexec.cfg
         |-- server.cfg
-        |-- sourcemod/warmod_colors.cfg
         |-- warmod/
             |-- on_server_start.cfg
             |-- server_info.cfg
@@ -213,11 +212,6 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_live_config` | `warmod/on_match_lo3.cfg` | LO3 config file |
 | `wm_knife_config` | `warmod/on_match_ko3.cfg` | KO3 config file |
 | `wm_reset_config` | `warmod/on_match_end.cfg` | End config file |
-| `wm_prefix_text` | `Warmod` | Chat prefix |
-| `wm_text_color` | `{#FFFFFF}` | Chat text color |
-| `wm_color_t` | `{#FF4040}` | T color |
-| `wm_color_ct` | `{#99CCFF}` | CT color |
-| `wm_color_money` | `{#00FF00}` | Money color |
 | `wm_status` | `0` | Match status (auto) |
 | `wm_t_score` | `0` | T score (auto) |
 | `wm_ct_score` | `0` | CT score (auto) |
