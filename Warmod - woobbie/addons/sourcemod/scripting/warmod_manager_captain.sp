@@ -10,7 +10,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.6.0"
+#define PLUGIN_VERSION "2.6.1"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
