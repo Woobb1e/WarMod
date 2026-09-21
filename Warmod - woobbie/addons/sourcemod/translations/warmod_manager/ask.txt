@@ -9,7 +9,7 @@
 	"Asked"
 	{
 		"#format"	"{1:N}"
-		"en"		"{white}You have asked {lightgreen}{1}{whihte} to replace you."
+		"en"		"{white}You have asked {lightgreen}{1}{white} to replace you."
 	}
 	"Declined your request"
 	{
