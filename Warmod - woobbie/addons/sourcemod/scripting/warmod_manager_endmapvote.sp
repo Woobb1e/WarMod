@@ -8,7 +8,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.0"
+#define PLUGIN_VERSION "1.1"
 
 ConVar g_cvEndMatchVoteMap;
 ConVar g_cvShowInfo;
@@ -43,7 +43,7 @@ public int OnEndMatch()
             g_cvShowInfo.IntValue = 0;
         }
         
-        CreateTimer(6.0, Timer_StartMapChooserVote, _, TIMER_FLAG_NO_MAPCHANGE);
+        CreateTimer(5.0, Timer_StartMapChooserVote, _, TIMER_FLAG_NO_MAPCHANGE);
     }
     
     return 0;
