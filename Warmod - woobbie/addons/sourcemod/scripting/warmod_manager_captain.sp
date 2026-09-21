@@ -15,6 +15,10 @@
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
 
+/*class selection screen */
+
+#define CAPTAIN_JOINSTATE_PICKING_CLASS 2
+
 ConVar g_cvCaptainsMod;
 ConVar g_cvCaptainsAutoSelectTime;
 ConVar g_cvCaptainsWThrow;
@@ -41,6 +45,7 @@ int g_iAutoSelectCountdown = -1;
 int g_iFightRound = 0;
 
 bool g_bPlayerReady[MAXPLAYERS + 1];
+int g_iReadyRepromptTicks[MAXPLAYERS + 1];
 Handle g_hReadyTimer = null;
 
 Handle g_hFight1 = null;
@@ -890,6 +895,7 @@ void StartCaptainReadyPanel()
     for (int i = 1; i <= MaxClients; i++)
     {
         g_bPlayerReady[i] = false;
+        g_iReadyRepromptTicks[i] = 0;
         SyncCoreReadyPanel(i, false);
     }
 
@@ -940,7 +946,7 @@ bool Captains_IsCaptainsPhaseRunning()
 
 void Captains_ForceCoreReadyOff()
 {
-    if (!Captains_SetCoreReadySystem(false)) return;   // native missing -> nothing to guard
+    if (!Captains_SetCoreReadySystem(false)) return;
 
     if (g_hReadyGuard != null) return;
     g_hReadyGuard = CreateTimer(5.0, Timer_CoreReadyGuard, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
@@ -1030,6 +1036,8 @@ public int Handler_CaptainReadyMenu(Menu menu, MenuAction action, int param1, in
 {
     if (action == MenuAction_Select && g_bReadyPhaseActive)
     {
+        g_iReadyRepromptTicks[param1] = 0;
+
         if (param2 == 1)
         {
             if (!g_bPlayerReady[param1])
@@ -1046,6 +1054,16 @@ public int Handler_CaptainReadyMenu(Menu menu, MenuAction action, int param1, in
                 g_bPlayerReady[param1] = false;
                 SyncCoreReadyPanel(param1, false);
             }
+
+            g_iReadyRepromptTicks[param1] = 1;
+        }
+    }
+    else if (action == MenuAction_Cancel && g_bReadyPhaseActive)
+    {
+
+        if (!g_bPlayerReady[param1] && (param1 == g_iCaptainT || param1 == g_iCaptainCT))
+        {
+            g_iReadyRepromptTicks[param1] = 1;
         }
     }
     return 0;
@@ -1056,13 +1074,27 @@ public Action Timer_ReadyCountdownCheck(Handle timer)
     if (g_iReadyCountdown > 0)
     {
         g_iReadyCountdown--;
-        return Plugin_Continue;
     }
 
-    g_hReadyTimer = null;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (g_iReadyRepromptTicks[i] <= 0) continue;
 
-    StartKnifeRoundDirectly();
-    return Plugin_Stop;
+        if (!IsClientInGame(i) || IsFakeClient(i) || GetClientTeam(i) <= 1 || g_bPlayerReady[i])
+        {
+            g_iReadyRepromptTicks[i] = 0;
+            continue;
+        }
+
+        g_iReadyRepromptTicks[i]++;
+        if (g_iReadyRepromptTicks[i] >= 10)
+        {
+            g_iReadyRepromptTicks[i] = 0;
+            ShowCaptainReadyMenu(i);
+        }
+    }
+
+    return Plugin_Continue;
 }
 
 bool CheckAllPlayersReady()
@@ -1280,7 +1312,21 @@ void Captains_OpenClassMenuIfDead(int client)
     if (GetClientTeam(client) <= 1) return;
     if (IsPlayerAlive(client)) return;
 
-    ClientCommand(client, "chooseteam");
+    /* Reset the class state so the engine accepts a new selection */
+
+    if (HasEntProp(client, Prop_Send, "m_iClass"))
+        SetEntProp(client, Prop_Send, "m_iClass", 0);
+    if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+        SetEntProp(client, Prop_Send, "m_iJoiningState", CAPTAIN_JOINSTATE_PICKING_CLASS);
+
+    /* Class */
+
+    KeyValues kv = new KeyValues("data");
+    if (GetClientTeam(client) == 2)
+        ShowVGUIPanel(client, "class_ter", kv, true);
+    else
+        ShowVGUIPanel(client, "class_ct", kv, true);
+    delete kv;
 }
 
 /* Captains_ReleaseUnpickedCaptain */
@@ -1291,7 +1337,7 @@ void Captains_ReleaseUnpickedCaptain(int client)
     if (IsPlayerAlive(client)) return;
     if (GetClientTeam(client) <= 1) return;
 
-    /* Close the class / team menu that is still waiting for an answer */
+    /* Close the class */
 
     KeyValues kv = new KeyValues("data");
     ShowVGUIPanel(client, "class_ter", kv, false);
