@@ -14,7 +14,7 @@ public Plugin myinfo =
     name = "WarMod Manager - Ask System",
     author = "insta: @kam.mouh",
     description = "Allows a player to ask a spectator to replace them.",
-    version = "1.0",
+    version = "1.1",
     url = "https://github.com/kam19m"
 };
 
