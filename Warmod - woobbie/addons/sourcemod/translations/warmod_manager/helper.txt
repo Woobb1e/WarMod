@@ -1,0 +1,7 @@
+"Phrases"
+{
+    "Helper_TeamLocked"
+    {
+        "en"            "{white}You cannot change teams during the match."
+    }
+}
