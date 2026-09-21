@@ -38,8 +38,8 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |       |-- warmod_manager/hostname.txt
     |       |-- warmod_manager/liveguard.txt
     |       |-- warmod_manager/menus.txt
-    |       |-- warmod_manager/captain.phrases.txt
-    |       |-- warmod_manager/ask.phrases.txt
+    |       |-- warmod_manager/captain.txt
+    |       |-- warmod_manager/ask.txt
     |-- cfg/
         |-- autoexec.cfg
         |-- server.cfg
@@ -70,6 +70,7 @@ Chat with `!` (or `/` or `.`). Team chat variants work too.
 | `!scores` / `!score` / `!s` | Show match score |
 | `!info` / `!i` | Show ready panel (private, needs `wm_show_info 1`) |
 | `!ask` / `!replace` | repalce with player on spec |
+| `!clan` / `!c` | change team tag by captain during live match |
 
 Console commands (any player):
 
