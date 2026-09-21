@@ -43,7 +43,7 @@ public int OnEndMatch()
             g_cvShowInfo.IntValue = 0;
         }
         
-        CreateTimer(1.0, Timer_StartMapChooserVote, _, TIMER_FLAG_NO_MAPCHANGE);
+        CreateTimer(6.0, Timer_StartMapChooserVote, _, TIMER_FLAG_NO_MAPCHANGE);
     }
     
     return 0;
