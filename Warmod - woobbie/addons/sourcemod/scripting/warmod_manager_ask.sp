@@ -7,14 +7,16 @@
 #include <clientmod>
 #include <clientmod/multicolors>
 
-#define PREFIX "{green}<{default}WarMod{green}>{default}"
+/* Chat prefix */
+
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
 
 public Plugin myinfo = 
 {
     name = "WarMod Manager - Ask System",
     author = "insta: @kam.mouh",
     description = "Allows a player to ask a spectator to replace them.",
-    version = "1.1",
+    version = "1.2",
     url = "https://github.com/kam19m"
 };
 
@@ -71,17 +73,18 @@ public Action Command_Say(int client, const char[] command, int args)
     Format(checkCmd2, sizeof(checkCmd2), "/%s", askCmd);
     Format(checkCmd3, sizeof(checkCmd3), ".%s", askCmd);
 
-    if (StrEqual(text, askCmd, false) || StrEqual(text, checkCmd, false) || StrEqual(text, checkCmd2, false) || StrEqual(text, checkCmd3, false))
+    if (StrEqual(text, askCmd, false) || StrEqual(text, checkCmd, false) || StrEqual(text, checkCmd2, false) || StrEqual(text, checkCmd3, false)
+        || StrEqual(text, "replace", false) || StrEqual(text, "!replace", false) || StrEqual(text, "/replace", false) || StrEqual(text, ".replace", false))
     {
         if (!g_bIsMatchLive)
         {
-            CPrintToChat(client, "%s %T", PREFIX, "Match not live", client);
+            WM_CPrintToChat(client, "%t", "Match not live");
             return Plugin_Handled;
         }
 
         if (!g_cvAllowAsk.BoolValue)
         {
-            CPrintToChat(client, "%s %T", PREFIX, "Feature disabled", client);
+            WM_CPrintToChat(client, "%t", "Feature disabled");
             return Plugin_Handled;
         }
 
@@ -127,7 +130,7 @@ void AttemptAsk(int client)
     if (spectators == 0)
     {
         delete menu;
-        CPrintToChat(client, "%s No spectators available.", PREFIX);
+        WM_CPrintToChat(client, "%t", "No spectators available");
         return;
     }
 
@@ -144,7 +147,7 @@ public int Handler_AskMenu(Menu menu, MenuAction action, int param1, int param2)
 
         if (target == 0 || !IsClientInGame(target))
         {
-            CPrintToChat(param1, "%s %T", PREFIX, "Player left the game", param1);
+            WM_CPrintToChat(param1, "%t", "Player left the game");
             AttemptAsk(param1);
             return 0;
         }
@@ -161,7 +164,7 @@ public int Handler_AskMenu(Menu menu, MenuAction action, int param1, int param2)
 void SendAskPanel(int spectator, int asker)
 {
     g_iReplaceTarget[spectator] = GetClientUserId(asker);
-    CPrintToChat(asker, "%s %T", PREFIX, "Asked", asker, spectator);
+    WM_CPrintToChat(asker, "%t", "Asked", spectator);
 
     Panel panel = new Panel();
     char buffer[128];
@@ -214,7 +217,7 @@ public int Handler_AskPanel(Menu menu, MenuAction action, int param1, int param2
         }
         else if (param2 == 2) 
         {
-            CPrintToChat(asker, "%s %T", PREFIX, "Declined your request", asker, param1);
+            WM_CPrintToChat(asker, "%t", "Declined your request", param1);
         }
     }
     return 0;
@@ -309,11 +312,30 @@ void ReplacePlayers(int asker, int spectator)
 
     ChangeClientTeam(asker, 1); 
 
+    WM_CPrintToChatAll("%t", "Replaced", spectator, asker);
+}
+
+stock void WM_CPrintToChat(int client, const char[] format, any ...)
+{
+    if (client > 0 && IsClientInGame(client))
+    {
+        char buffer[512];
+        SetGlobalTransTarget(client);
+        VFormat(buffer, sizeof(buffer), format, 3);
+        CPrintToChat(client, "%s %s", PREFIX, buffer);
+    }
+}
+
+stock void WM_CPrintToChatAll(const char[] format, any ...)
+{
+    char buffer[512];
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i) && !IsFakeClient(i))
         {
-            CPrintToChat(i, "%s %T", PREFIX, "Replaced", i, spectator, asker);
+            SetGlobalTransTarget(i);
+            VFormat(buffer, sizeof(buffer), format, 2);
+            CPrintToChat(i, "%s %s", PREFIX, buffer);
         }
     }
 }
