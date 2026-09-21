@@ -1,4 +1,3 @@
-
 #pragma semicolon 1
 #include <sourcemod>
 #include <sdktools>
@@ -774,8 +773,7 @@ public Action:ReadyToggle(client, args)
 
 	if (!IsReadyEnabled(client, true))
 	{
-		/* wm_ready_system is the single switch - refuse to ARM while mode is 0.
-		   Intentionally silent: no chat / console output. */
+
 		if (GetConVarInt(g_h_ready_system) == 0)
 		{
 			return Plugin_Handled;
@@ -1207,7 +1205,9 @@ public Action:ForceEnd(client, args)
 		KillTimer(g_hCountdownTimer);
 		g_hCountdownTimer = INVALID_HANDLE;
 	}
-	CallForwardSafe(g_f_on_match_cancelled);   
+
+	CallForwardSafe(g_f_on_end_match);
+	CallForwardSafe(g_f_on_match_cancelled);
 	ResetMatch(true);
 
 	LogAction(client, -1, "\"force_end\" (player \"%L\")", client);
@@ -1234,8 +1234,6 @@ public Action:ReadyOn(client, args)
 		return Plugin_Handled;
 	}
 
-	/* wm_ready_system is the single switch - refuse to ARM while mode is 0.
-	   Intentionally silent: no chat / console output. */
 	if (GetConVarInt(g_h_ready_system) == 0)
 	{
 		return Plugin_Handled;
@@ -2255,7 +2253,6 @@ public Event_Bomb_Dropped(Handle:event, const String:name[], bool:dontBroadcast)
 
 	if (!g_live || g_t_knife)
 	{
-		/* the engine has not updated m_hOwnerEntity yet in this tick - delay the sweep */
 
 		CreateTimer(1.0, Timer_KillDroppedBomb, _, TIMER_FLAG_NO_MAPCHANGE);
 	}
@@ -4530,9 +4527,6 @@ SwitchTeams()
 
 /* SwitchTeamNames */
 
-/* Moves every CUSTOM tag to the side its team is moving to, so the tag
-   always follows the team across a half time / overtime / swapall side
-   swap. A side whose tag was never changed keeps its default name. */
 SwitchTeamNames()
 {
 	new bool:t_custom  = !StrEqual(g_t_name,  DEFAULT_T_NAME,  false);
@@ -5136,7 +5130,6 @@ public Action:MessageHandler(UserMsg:msg_id, Handle:bf, const players[], players
 
 	if (is_text)
 	{
-		/* TextMsg layout: 1-byte msg_dest (e.g. 3 = HUD_PRINTTALK), then string params */
 		new msg_dest = BfReadByte(bf);
 		#pragma unused msg_dest
 		BfReadString(bf, message, sizeof(message));
@@ -5144,7 +5137,6 @@ public Action:MessageHandler(UserMsg:msg_id, Handle:bf, const players[], players
 	}
 	else
 	{
-		/* SendAudio / HintText have no destination byte - legacy parsing untouched */
 		BfReadString(bf, message, sizeof(message));
 		Format(msg, sizeof(msg), "%s", message[1]);
 	}
@@ -5934,9 +5926,6 @@ public Action:Timer_Countdown(Handle:timer)
 
 stock ApplyBreakWarmupSettings()
 {
-    /* Applies the user's warmup ruleset for any break (halftime / overtime break).
-       Never runs while the match is live - ExecuteLiveOn3 restores the match config
-       when the next half goes live. */
     if (g_live)
     {
         return;
@@ -5993,9 +5982,6 @@ public Native_SetReadySystem(Handle:plugin, numParams)
 {
     new bool:enable = bool:GetNativeCell(1);
 
-    /* wm_ready_system is the single switch: refuse to ARM the ready system
-       while the mode is 0 (off). Disabling is always allowed, so plugins
-       (menu, captains, ...) can still turn it OFF at any time. */
     if (enable && GetConVarInt(g_h_ready_system) == 0)
     {
         return 0;
@@ -6023,10 +6009,6 @@ public Native_SetReadySystem(Handle:plugin, numParams)
 
 public Native_IsReadySystemEnabled(Handle:plugin, numParams)
 {
-    /* The captain manager uses this to re-assert the OFF state without
-       spamming the game log, and to verify that the hand-over to the
-       ready panel really happened (Native_SetReadySystem always returns
-       0, so its bool result cannot be trusted). */
     return g_ready_enabled ? 1 : 0;
 }
 
@@ -6037,9 +6019,6 @@ public Native_LaunchWarmup(Handle:plugin, numParams)
     ReadyChangeAll(false);
     SetAllCancelled(false);
 
-    /* wm_ready_system is the single switch for arming the ready system.
-       The warmix "Start Listen" button ends up here, so an unconditional
-       ReadySystem(true) re-armed the ready system even with mode 0. */
     if (GetConVarInt(g_h_ready_system) > 0)
     {
         ReadySystem(true);
@@ -6055,6 +6034,7 @@ public Native_LaunchWarmup(Handle:plugin, numParams)
 }
 
 /* Native_ApplyWarmupSettings */
+
 public Native_ApplyWarmupSettings(Handle:plugin, numParams)
 {
     ApplyWarmupSettings(true);
@@ -6095,10 +6075,6 @@ public Native_SetPlayerReady(Handle:plugin, numParams)
         return 0;
     }
 
-    /* Panel flag ONLY - do NOT call ReadyServ()/CheckReady() from here:
-       the captains ready menu would then race the core auto-knife and
-       double-trigger the knife round. The !info ready panel reads
-       g_player_list directly, so setting the flag is all it needs. */
     g_player_list[client] = ready ? PLAYER_READY : PLAYER_UNREADY;
 
     return 1;
@@ -6222,7 +6198,6 @@ stock SavePlayerScores()
 	SyncScoreboard();
 }
 
-/* ZeroPlayerScoreboard - Reset player scoreboard stats to 0 at the start of breaks */
 stock ZeroPlayerScoreboard()
 {
     new player_manager = FindEntityByClassname(-1, "cs_player_manager");
