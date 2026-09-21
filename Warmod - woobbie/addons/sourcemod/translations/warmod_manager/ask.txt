@@ -1,5 +1,41 @@
 "Phrases"
 {
+	//--------------------(Chat)-----------------------
+
+	"Player left the game"
+	{
+		"en"		"{white}That player left the game{lightgreen}!"
+	}
+	"Asked"
+	{
+		"#format"	"{1:N}"
+		"en"		"{white}You have asked {lightgreen}{1}{whihte} to replace you."
+	}
+	"Declined your request"
+	{
+		"#format"	"{1:N}"
+		"en"		"{lightgreen}{1}{white} declined your request."
+	}
+	"Replaced"
+	{
+		"#format"	"{1:N},{2:N}"
+		"en"		"{lightgreen}{1}{white} has replaced {lightgreen}{2}{white}!"
+	}
+	"Match not live"
+	{
+		"en"		"{white}This item is not available on warmup"
+	}
+	"Feature disabled"
+	{
+		"en"		"{white}This feature is disabled{lightgreen}!"
+	}
+	"No spectators available"
+	{
+		"en"		"{white}No spectators available."
+	}
+
+	//--------------------(Menu)-----------------------
+
 	"SelectSpectator"
 	{
 		"en"		"Select a spectator to replace you:"
@@ -8,15 +44,9 @@
 	{
 		"en"		"Requested"
 	}
-	"Player left the game"
-	{
-		"en"		"That player left the game!"
-	}
-	"Asked"
-	{
-		"#format"	"{1:N}"
-		"en"		"You have asked {1} to replace you."
-	}
+
+	//--------------------(Panel)-----------------------
+
 	"Wants you to replace him"
 	{
 		"#format"	"{1:N}"
@@ -29,24 +59,5 @@
 	"Decline"
 	{
 		"en"		"Decline"
-	}
-	"Declined your request"
-	{
-		"#format"	"{1:N}"
-		"en"		"{1} declined your request."
-	}
-	"Replaced"
-	{
-		"#format"	"{1:N},{2:N}"
-		"en"		"{1} has replaced {2}!"
-	}
-
-	"Match not live"
-	{
-		"en"		"This item is not available on warmup"
-	}
-	"Feature disabled"
-	{
-		"en"		"This feature is disabled!"
 	}
 }
