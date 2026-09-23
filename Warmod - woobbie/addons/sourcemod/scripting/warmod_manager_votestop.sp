@@ -11,7 +11,7 @@ public Plugin myinfo =
     name        = "WarMod Manager - Vote Stop",
     author      = "@kam.mouh",
     description = "Vote to stop the current match",
-    version     = "1.0",
+    version     = "1.1",
     url         = "https://github.com/kam19m"
 };
 
@@ -118,7 +118,7 @@ void CheckVotes()
     if (g_iVotes > 0 && g_iVotes >= GetRequiredVotes())
     {
         CPrintToChatAll("%s {white}Vote Stop successful! {green}Stopping the match.", PREFIX);
-        ServerCommand("sm_forceend");
+        ServerCommand("sm_cancelmatch");
         ResetVotes();
     }
 }
