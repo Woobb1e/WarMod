@@ -118,7 +118,7 @@ void CheckVotes()
     if (g_iVotes > 0 && g_iVotes >= GetRequiredVotes())
     {
         CPrintToChatAll("%s {white}Vote Stop successful! {green}Stopping the match.", PREFIX);
-        ServerCommand("sm_cancelmatch");
+        ServerCommand("cancelmatch");
         ResetVotes();
     }
 }
