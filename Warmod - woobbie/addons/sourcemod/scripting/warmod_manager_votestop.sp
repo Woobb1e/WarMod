@@ -11,7 +11,7 @@ public Plugin myinfo =
     name        = "WarMod Manager - Vote Stop",
     author      = "@kam.mouh",
     description = "Vote to stop the current match",
-    version     = "1.1",
+    version     = "1.0",
     url         = "https://github.com/kam19m"
 };
 
@@ -19,6 +19,7 @@ public Plugin myinfo =
 
 int g_iVotes;
 bool g_bHasVoted[MAXPLAYERS + 1];
+bool g_bMatchLive;
 ConVar g_cvVoteStopPercentage;
 
 public void OnPluginStart()
@@ -30,17 +31,26 @@ public void OnPluginStart()
 
 public void OnMapStart()
 {
+    g_bMatchLive = false;
     ResetVotes();
+}
+
+public int OnLiveOn3()
+{
+    g_bMatchLive = true;
+    return 0;
 }
 
 public int OnEndMatch()
 {
+    g_bMatchLive = false;
     ResetVotes();
     return 0;
 }
 
 public int Warmod_OnWarmup()
 {
+    g_bMatchLive = false;
     ResetVotes();
     return 0;
 }
@@ -59,6 +69,12 @@ public Action Command_VoteStop(int client, int args)
 {
     if (client == 0 || !IsClientInGame(client))
     {
+        return Plugin_Handled;
+    }
+    
+    if (!g_bMatchLive)
+    {
+        CPrintToChat(client, "%s {white}You can only {lightgreen}vote {white}to stop when the match is live.", PREFIX);
         return Plugin_Handled;
     }
     
