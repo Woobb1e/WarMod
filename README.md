@@ -99,6 +99,7 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `!readyup` / `!ru` | Toggle ready system (blocked during knife round) |
 | `!forceallready` / `!far` | All players ready |
 | `!forceallunready` / `!faur` | All players not ready |
+| `!cpos` | Change captains fight positions |
 | `!t <name>` | Set T team name |
 | `!ct <name>` | Set CT team name |
 | `!swap` | Swap all players (manual, no score save) |
