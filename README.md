@@ -30,7 +30,8 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |-- warmod_damage_info.sp 
     |   |   |-- warmod_manager_captain.sp 
     |   |   |-- warmod_manager_ask.sp 
-    |   |   |-- warmod_manager_endmapvote.sp 
+    |   |   |-- warmod_manager_endmapvote.sp
+    |   |   |---warmod_manager_votestop.sp 
     |   |   |-- include/warmod.inc
     |   |-- translations/
     |       |-- warmod.phrases.txt
