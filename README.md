@@ -69,7 +69,7 @@ Chat with `!` (or `/` or `.`). Team chat variants work too.
 | `!scores` / `!score` / `!s` | Show match score |
 | `!info` / `!i` | Show ready panel (private, needs `wm_show_info 1`) |
 | `!ask` / `!replace` | repalce with player on spec |
-| `!clan` / `!c` | change team tag by captain during live match |
+| `!clan` / `!c` | Change team tag by captain during live match |
 
 Console commands (any player):
 
@@ -145,6 +145,8 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_liveguard_enable` | `1` | Halftime AFK kick |
 | `wm_liveguard_time` | `20` | Seconds before kick |
 | `wm_liveguard_ban_time` | `0` | `0` kick only, else ban minutes |
+| `wm_captain_half_ready` | `0` | `1` Show ready panel on (half time + overtime) |
+| `wm_liveguard_show_counter` | `0` | `1` Show live guard kick counter |
 
 ### Knife
 
