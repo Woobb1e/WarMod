@@ -22,6 +22,8 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |-- warmod_live_override_knife.txt
     |   |   |-- warmod_manager/
     |   |   |   |-- menu_settings.cfg
+    |   |   |   |-- Cpositions.txt
+    |   |   |   |
     |   |-- scripting/
     |   |   |-- warmod.sp
     |   |   |-- warmod_manager_menu.sp 
@@ -33,6 +35,7 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |-- warmod_manager_endmapvote.sp
     |   |   |---warmod_manager_votestop.sp 
     |   |   |-- include/warmod.inc
+    |   |   | 
     |   |-- translations/
     |       |-- warmod.phrases.txt
     |       |-- warmod_manager/hostname.txt
