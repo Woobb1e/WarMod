@@ -1970,7 +1970,7 @@ public int Handler_CPos(Menu menu, MenuAction action, int param1, int param2)
             }
 
             char path[PLATFORM_MAX_PATH];
-            BuildPath(Path_SM, path, sizeof(path), "configs/warmod_manager/capitains_fight_postions.txt");
+            BuildPath(Path_SM, path, sizeof(path), "configs/warmod_manager/Cpositions");
             
             KeyValues kv = new KeyValues("CaptainPositions");
             kv.ImportFromFile(path);
