@@ -1,0 +1,122 @@
+"Phrases"
+{
+    //--------------------(MENU PANEL)-------------------
+
+    "Menu_Title"
+    {
+        "en"            "WarMod Manager\nDeveloped by Woobbie & Kam\n "
+    }
+
+    "Menu_Mode"
+    {
+        "en"            "Game Mode"
+    }
+    "Menu_Discipline"
+    {
+        "en"            "Discipline"
+    }
+    "Menu_Rounds"
+    {
+        "en"            "Rounds"
+    }
+
+    // -------------------(Mode values)------------------
+
+    "Menu_Mode_WarMod"
+    {
+        "en"            "WarMod"
+    }
+    "Menu_Mode_Mix"
+    {
+        "en"            "Mix"
+    }
+
+    "Menu_StartListen"
+    {
+        "en"            "Start Listen"
+    }
+
+    //--------------------(CHAT MESSAGES)--------------------
+
+    "Menu_Applied"
+    {
+        "#format"       "{1:s},{2:s},{3:i}"
+        "en"            "{lightgreen}{2} - {white}MR{lightgreen}{3} {white}- {white}{1} mode applied{lightgreen}!"
+    }
+    "No_Permission"
+    {
+        "en"            "{white}You do not have permission to use this command."
+    }
+
+    "Menu_Usage_Mode"
+    {
+        "en"            "{white}Usage: sm_warmix_mode <0|1>  (0 = WarMod, 1 = Mix)"
+    }
+    "Menu_Usage_Disc"
+    {
+        "en"            "{white}Usage: sm_warmix_disc <0|1|2>  (0 = 5v5, 1 = 2v2, 2 = 1v1)"
+    }
+    "Menu_Usage_Rounds"
+    {
+        "en"            "{white}Usage: sm_warmix_rounds <0|1|2|3>  (0 = MR15, 1 = MR12, 2 = MR9, 3 = MR6)"
+    }
+    "Menu_Invalid_Mode"
+    {
+        "en"            "{white}Invalid mode. Use 0 (WarMod) or 1 (Mix)."
+    }
+    "Menu_Invalid_Disc"
+    {
+        "en"            "{white}Invalid discipline. Use 0 (5v5), 1 (2v2) or 2 (1v1)."
+    }
+    "Menu_Invalid_Rounds"
+    {
+        "en"            "{white}Invalid rounds. Use 0 (MR15), 1 (MR12), 2 (MR9) or 3 (MR6)."
+    }
+    "Menu_Mode_Saved"
+    {
+        "#format"       "{1:s}"
+        "en"            "{white}Mode set to {1} (saved)."
+    }
+    "Menu_Disc_Saved"
+    {
+        "#format"       "{1:i},{2:i}"
+        "en"            "{white}Discipline set to {1}v{2} (saved)."
+    }
+    "Menu_Rounds_Saved"
+    {
+        "#format"       "{1:i}"
+        "en"            "{white}Rounds set to MR{1} (saved)."
+    }
+    "Menu_Reloaded"
+    {
+        "en"            "{white}Settings reloaded from config file."
+    }
+    "Menu_Saved"
+    {
+        "en"            "{white}Current settings saved to config file."
+    }
+    "Menu_Status"
+    {
+        "#format"       "{1:s},{2:s},{3:i}"
+        "en"            "{white}Mode: {lightgreen}{1} {lightgreen}| Discipline: {lightgreen}{2} {white}| Rounds: MR{lightgreen}{3}"
+    }
+
+    //---------------------(Menu Format)-------------------
+
+    "Menu_ModeFormat"
+    {
+        "#format"       "{1:s}"
+        "en"            "Game Mode: {1}"
+    }
+    "Menu_DisciplineFormat"
+    {
+        "#format"       "{1:i},{2:i}"
+        "en"            "Discipline: {1}x{2}"
+    }
+    "Menu_RoundsFormat"
+    {
+        "#format"       "{1:i}"
+        "en"            "Rounds: {1}"
+    }
+}
+

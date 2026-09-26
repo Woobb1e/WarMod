@@ -1,0 +1,29 @@
+"live_override"
+{
+	"live_first_restart"
+	{
+		"delay"		"1"
+		"text"		"{white}Live on {lightgreen}3"
+	}
+
+	"live_second_restart"
+	{
+		"delay"		"1"
+		"text"		"{white}Live on {lightgreen}2"
+	}
+
+	"live_third_restart"
+	{
+		"delay"		"1"
+		"text"		"{white}Live on {lightgreen}1"
+	}
+
+	"live_finished"
+	{
+		"text1"		"{white}Good Luck{lightgreen}, {white}Have Fun"
+		"text2"		""
+		"text3"		""
+		"text4"		""
+		"text5"		""
+	}
+}
