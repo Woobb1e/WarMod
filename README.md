@@ -34,7 +34,6 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |-- include/warmod.inc
     |   |-- translations/
     |       |-- warmod.phrases.txt
-    |       |-- ru/warmod.phrases.txt
     |       |-- warmod_manager/hostname.txt
     |       |-- warmod_manager/liveguard.txt
     |       |-- warmod_manager/menus.txt
