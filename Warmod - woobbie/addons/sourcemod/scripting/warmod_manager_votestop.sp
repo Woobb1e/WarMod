@@ -11,7 +11,7 @@ public Plugin myinfo =
     name        = "WarMod Manager - Vote Stop",
     author      = "@kam.mouh",
     description = "Vote to stop the current match",
-    version     = "1.0",
+    version     = "1.1",
     url         = "https://github.com/kam19m"
 };
 
@@ -35,24 +35,21 @@ public void OnMapStart()
     ResetVotes();
 }
 
-public int OnLiveOn3()
+public void OnLiveOn3()
 {
     g_bMatchLive = true;
-    return 0;
 }
 
-public int OnEndMatch()
+public void OnEndMatch()
 {
     g_bMatchLive = false;
     ResetVotes();
-    return 0;
 }
 
-public int Warmod_OnWarmup()
+public void Warmod_OnWarmup()
 {
     g_bMatchLive = false;
     ResetVotes();
-    return 0;
 }
 
 public void OnClientDisconnect(int client)
