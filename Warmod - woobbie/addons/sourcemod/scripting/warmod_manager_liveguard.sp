@@ -8,9 +8,10 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.4.6"
+#define PLUGIN_VERSION "1.4.7"
 
 /* Chat prefix */
+
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
 
 native void Warmod_ForceLive();
@@ -211,6 +212,11 @@ public Action Timer_LiveGuardCheck(Handle timer)
 	return Plugin_Continue;
 }
 
+void MaybeForceLive()
+{
+    return;
+}
+
 bool IsWaitingForClass(int client)
 {
 	if (IsPlayerAlive(client))
@@ -264,32 +270,6 @@ void EnforceAction(int client)
 	}
 	g_bKickedThisHalf = true;
 	g_bForceLiveSent = false;
-}
-
-void MaybeForceLive()
-{
-	if (!g_bKickedThisHalf || g_bForceLiveSent)
-	{
-		return;
-	}
-	if (g_iElapsed < 10)
-	{
-		return;
-	}
-	if (!LibraryExists("warmod"))
-	{
-		return;
-	}
-	if (g_cvReadySystem == null)
-	{
-		g_cvReadySystem = FindConVar("wm_ready_system");
-	}
-	if (g_cvReadySystem == null || g_cvReadySystem.IntValue == 2)
-	{
-		return;
-	}
-	g_bForceLiveSent = true;
-	Warmod_ForceLive();
 }
 
 void StopCheck()
