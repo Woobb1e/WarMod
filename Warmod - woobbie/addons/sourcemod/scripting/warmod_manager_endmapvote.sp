@@ -8,7 +8,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.1.1"
+#define PLUGIN_VERSION "1.2.0"
 
 ConVar g_cvEndMatchVoteMap;
 ConVar g_cvShowInfo;
@@ -34,7 +34,7 @@ public void OnAllPluginsLoaded()
     g_cvShowInfo = FindConVar("wm_show_info");
 }
 
-public int OnEndMatch()
+public void OnEndMatch()
 {
     if (g_cvEndMatchVoteMap.BoolValue && LibraryExists("mapchooser"))
     {
@@ -45,10 +45,8 @@ public int OnEndMatch()
         
         ServerCommand("mp_chattime 35");
         
-        CreateTimer(2.0, Timer_StartMapChooserVote, _, TIMER_FLAG_NO_MAPCHANGE);
+        CreateTimer(3.0, Timer_StartMapChooserVote, _, TIMER_FLAG_NO_MAPCHANGE);
     }
-    
-    return 0;
 }
 
 public Action Timer_StartMapChooserVote(Handle timer)
