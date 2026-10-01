@@ -10,7 +10,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.6.5"
+#define PLUGIN_VERSION "2.6.6"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
@@ -50,7 +50,6 @@ int g_iLastChoose = 0;
 int g_iPickUserId[9];
 int g_iPickCount = 0;
 
-bool g_bDidHalfSwap = false;
 bool g_bCaptainsModeActive = false;
 bool g_bCaptainsChosen = false;
 bool g_bCaptainsPlayed = false;
@@ -199,7 +198,6 @@ void Captains_ResetState()
     g_iCaptainT = 0;
     g_iCaptainCT = 0;
     g_iWinner = 0;
-    g_bDidHalfSwap = false;
     g_iLoser = 0;
     g_iAutoSelectCountdown = -1;
     g_iLastChoose = 0;
@@ -1006,11 +1004,6 @@ public void Warmod_OnLiveStarting() { Captains_OnMatchStart(); }
 public void OnHalfTime() { Captains_OnHalfTime(); }
 public void OnResetHalf() { Captains_ClearHalfReady(); }
 
-public void Warmod_OnHalfSwap()
-{
-    g_bDidHalfSwap = true;
-}
-
 bool Captains_IsOvertime()
 {
     if (GetFeatureStatus(FeatureType_Native, "Warmod_IsOvertime") != FeatureStatus_Available)
@@ -1087,6 +1080,8 @@ void StartCaptainReadyPanel()
 
 void Captains_OnHalfTime()
 {
+    if (Captains_IsOvertime()) return;
+
     if (!g_cvCaptainsMod.BoolValue) return;
 
     if (g_cvHalfReady == null) g_cvHalfReady = FindConVar("wm_captain_half_ready");
@@ -1096,12 +1091,6 @@ void Captains_OnHalfTime()
         Captains_SetCoreReadySystem(false);
         return;
     }
-
-    if (Captains_IsOvertime() && !g_bDidHalfSwap)
-    {
-        return;
-    }
-    g_bDidHalfSwap = false;
 
     if (g_bReadyPhaseActive || g_bHalfReadyActive) return;
 
@@ -1129,6 +1118,13 @@ public Action Timer_StartHalfReadyPanel(Handle timer)
     g_hHalfStart = null;
 
     if (!g_bHalfReadyActive) return Plugin_Stop;
+
+    if (Captains_IsOvertime())
+    {
+        g_bHalfReadyActive = false;
+        g_hHalfStart = null;
+        return Plugin_Stop;
+    }
 
     StartHalfReadyPanel();
     return Plugin_Stop;
@@ -1322,6 +1318,21 @@ public void Warmod_OnPlayerReady(int client, bool ready)
 
 public Action Timer_ReadyCountdownCheck(Handle timer)
 {
+    if (g_bHalfReadyActive && Captains_IsOvertime())
+    {
+        Captains_ClearHalfReady();
+        Captains_SetCoreReadySystem(false);
+
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && !IsFakeClient(i)) CancelClientMenu(i);
+        }
+
+        SetCaptainStatus(CAPTAIN_STATUS_IDLE);
+
+        if (!g_bReadyPhaseActive) return Plugin_Stop;
+    }
+
     bool phaseActive = (g_bReadyPhaseActive || g_bHalfReadyActive);
 
     if (phaseActive && CheckAllPlayersReady())
