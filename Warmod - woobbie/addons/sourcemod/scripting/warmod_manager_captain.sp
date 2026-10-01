@@ -10,7 +10,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.6.6"
+#define PLUGIN_VERSION "2.6.7"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
@@ -723,7 +723,7 @@ void DisplayPlayersToClient(int client)
     }
 
     Panel panel = new Panel();
-    Format(buffer, sizeof(buffer), "%T\n ", "SelectPlayer", client);
+    Format(buffer, sizeof(buffer), "%T", "SelectPlayer", client);
     panel.SetTitle(buffer);
     panel.DrawText("------------------------");
 
@@ -1740,7 +1740,7 @@ void Captains_BeginFightSetup()
 bool GetMapArenaPositions(char[] mapName, float posT[3], float angT[3], float posCT[3], float angCT[3])
 {
     char path[PLATFORM_MAX_PATH];
-    BuildPath(Path_SM, path, sizeof(path), "configs/warmod_manager/capitains_fight_postions.txt");
+    BuildPath(Path_SM, path, sizeof(path), "configs/warmod_manager/Cpositions.txt");
     
     KeyValues kv = new KeyValues("CaptainPositions");
     if (!kv.ImportFromFile(path))
@@ -1878,7 +1878,7 @@ public Action Timer_CaptainRestart1(Handle timer)
 {
     g_hFight1 = null;
     ServerCommand("mp_restartgame 1");
-    ServerCommand("mp_freezetime 0");
+    ServerCommand("mp_freezetime 3");
     CPrintToChatAll("%s %t", PREFIX, "Fight On 1");
     return Plugin_Stop;
 }
@@ -1887,7 +1887,7 @@ public Action Timer_CaptainRestart2(Handle timer)
 {
     g_hFight2 = null;
     ServerCommand("mp_restartgame 1");
-    ServerCommand("mp_freezetime 0");
+    ServerCommand("mp_freezetime 3");
     CPrintToChatAll("%s %t", PREFIX, "Fight On 2");
     return Plugin_Stop;
 }
@@ -1981,7 +1981,7 @@ public int Handler_CPos(Menu menu, MenuAction action, int param1, int param2)
             }
 
             char path[PLATFORM_MAX_PATH];
-            BuildPath(Path_SM, path, sizeof(path), "configs/warmod_manager/Cpositions");
+            BuildPath(Path_SM, path, sizeof(path), "configs/warmod_manager/Cpositions.txt");
             
             KeyValues kv = new KeyValues("CaptainPositions");
             kv.ImportFromFile(path);
