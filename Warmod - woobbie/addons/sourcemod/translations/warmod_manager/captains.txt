@@ -119,23 +119,23 @@
 	{
 		"en"		"Decline"
 	}
-        "Team Name Not Live"
-        {
-                "en"    "{white}You can change the team name only during a live match!"
-        }
-        "Team Name Only Captains"
-        {
-                "en"    "{white}Only captains can change the team name!"
-        }
-        "Team Name Usage"
-        {
-                "en"    "{white}Usage: {lightgreen}!c {white}or {lightgreen}!clan {lightgreen}<{white}team name{lightgreen}>"
-        }
-        "Half All Ready"
-        {
-                "en"    "{white}All players are ready! {lightgreen}Starting second half..."
-        }
-        "Player Is Ready"
+    "Team Name Not Live"
+    {
+        "en"    "{white}You can change the team name only during a live match!"
+    }
+    "Team Name Only Captains"
+    {
+        "en"    "{white}Only captains can change the team name!"
+    }
+     "Team Name Usage"
+    {
+        "en"    "{white}Usage: {lightgreen}!c {white}or {lightgreen}!clan {lightgreen}<{white}team name{lightgreen}>"
+    }
+    "Half All Ready"
+    {
+        "en"    "{white}All players are ready! {lightgreen}Starting second half..."
+    }
+    "Player Is Ready"
 	{
 		"#format"		"{1:s}"
 		"en"			"{white}Player {lightgreen}{1} {white}is {lightgreen}Ready {white}for the match!"
@@ -165,19 +165,19 @@
 	}
 	"CT position saved temporarily"
 	{
-		"en"		"{lightgreen}CT {white}position recorded! Now set T position and click Save."
+		"en"		"{blue}(CT) {white}position recorded!"
 	}
 	"T position saved temporarily"
 	{
-		"en"		"{red}T {white}position recorded! Now set CT position and click Save."
+		"en"		"{red}(T) {white}position recorded!"
 	}
 	"Must set both CT and T positions"
 	{
-		"en"		"{red}Error: {white}You must set BOTH CT and T positions before saving!"
+		"en"		"{red}Error: {white}You must set BOTH {blue}(CT) {white}and {red}(T) {white}positions before saving!"
 	}
 	"Saved captain fight positions for map"
 	{
 		"#format"	"{1:s}"
-		"en"		"{white}Captain fight positions successfully saved for {lightgreen}{1}{white}!"
+		"en"		"{white}Captain fight positions {lightgreen}successfully {white}saved for {lightgreen}{1}{white}!"
 	}
 }
