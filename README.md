@@ -210,6 +210,7 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_captains_auto_select_time` | `30` | Time for Auto select Captains |
 | `wm_replace_allow_ask` | `1` | Allow to replace Spectator |
 | `wm_endmatch_votemap` | `1` | vote for the next map at the end of a match |
+| `wm_endmatch_vote_time` | `45` | End Vote Timer | 
 
 ### Files & Internal
 
