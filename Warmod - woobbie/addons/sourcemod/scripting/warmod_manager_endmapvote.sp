@@ -8,7 +8,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.5.0"
+#define PLUGIN_VERSION "2.5.1"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{default}"
 
 #define NUM_VOTE_MAPS 4
@@ -37,7 +37,7 @@ public Plugin myinfo =
     author      = "@kam.mouh x Woobbie",
     description = "",
     version     = PLUGIN_VERSION,
-    url         = ""
+    url         = "https://github.com/kam19m"
 };
 
 public void OnPluginStart()
