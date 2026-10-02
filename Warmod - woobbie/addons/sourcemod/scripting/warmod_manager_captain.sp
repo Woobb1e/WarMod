@@ -10,7 +10,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.6.7"
+#define PLUGIN_VERSION "2.6.8"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
@@ -236,6 +236,9 @@ void Captains_ResetState()
 
 public void OnClientPutInServer(int client)
 {
+    g_bPlayerReady[client] = false;
+    g_bReadyPromptShown[client] = false;
+    g_iReadyRepromptTicks[client] = 0;
     CheckCaptainActivation();
 }
 
@@ -1398,7 +1401,14 @@ bool CheckAllPlayersReady()
         }
     }
 
-    return (required > 0 && ready >= required);
+    int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
+
+    if (required < minReady)
+    {
+        return false;
+    }
+
+    return (ready >= required);
 }
 
 void CheckAndLaunchKnifeRound()
