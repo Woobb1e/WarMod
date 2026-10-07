@@ -10,7 +10,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.6.8"
+#define PLUGIN_VERSION "2.7"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
@@ -181,6 +181,16 @@ public void OnConVarChanged(ConVar convar, const char[] oldValue, const char[] n
 
 public void OnMapStart()
 {
+    g_hReadyTimer = null;
+    g_hActivationTimer = null;
+    g_hHalfStart = null;
+    g_hFight1 = null;
+    g_hFight2 = null;
+    g_hFight3 = null;
+    g_hFight4 = null;
+    g_hFightTakeover = null;
+    g_hFightWait = null;
+
     g_bCaptainsPlayed = false;
     g_bMatchFinished = false;
     Captains_ResetState();
@@ -1333,7 +1343,11 @@ public Action Timer_ReadyCountdownCheck(Handle timer)
 
         SetCaptainStatus(CAPTAIN_STATUS_IDLE);
 
-        if (!g_bReadyPhaseActive) return Plugin_Stop;
+        if (!g_bReadyPhaseActive)
+        {
+            g_hReadyTimer = null;
+            return Plugin_Stop;
+        }
     }
 
     bool phaseActive = (g_bReadyPhaseActive || g_bHalfReadyActive);
@@ -1342,6 +1356,7 @@ public Action Timer_ReadyCountdownCheck(Handle timer)
     {
         if (g_bHalfReadyActive) CheckAndStartSecondHalf();
         else CheckAndLaunchKnifeRound();
+        g_hReadyTimer = null;
         return Plugin_Stop;
     }
 
