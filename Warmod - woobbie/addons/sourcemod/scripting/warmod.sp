@@ -5744,8 +5744,8 @@ SpecTarget_Delayed(client, target, Float:time=0.1)
 {
 	new Handle:dp;
 	CreateDataTimer(time, Timer_SpecTarget, dp, TIMER_FLAG_NO_MAPCHANGE);
-	WritePackCell(dp, client);
-	WritePackCell(dp, target);	
+	WritePackCell(dp, GetClientUserId(client));
+	WritePackCell(dp, GetClientUserId(target));	
 }
 
 /* Timer_SpecTarget */
@@ -5753,9 +5753,13 @@ SpecTarget_Delayed(client, target, Float:time=0.1)
 public Action:Timer_SpecTarget(Handle:timer, Handle:dp)
 {
 	ResetPack(dp);
-	new client = ReadPackCell(dp);
-	new target = ReadPackCell(dp);
-	SpecTarget(client, target);
+	new client = GetClientOfUserId(ReadPackCell(dp));
+	new target = GetClientOfUserId(ReadPackCell(dp));
+	
+	if (client > 0 && target > 0 && IsClientInGame(client) && IsClientInGame(target))
+	{
+		SpecTarget(client, target);
+	}
 }
 
 /* SpecTarget */
@@ -5764,14 +5768,18 @@ SpecTarget(client, target)
 {
 	SetEntProp(client, Prop_Send, "m_iObserverMode", 4);
 	SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", target);
-	CreateTimer(0.5, Timer_SpecTarget2, client, TIMER_FLAG_NO_MAPCHANGE);
+	CreateTimer(0.5, Timer_SpecTarget2, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 }
 
 /* Timer_SpecTarget2 */
 
-public Action:Timer_SpecTarget2(Handle:timer, any:client)
+public Action:Timer_SpecTarget2(Handle:timer, any:userid)
 {
-	FakeClientCommand(client, "spec_mode 1");
+	new client = GetClientOfUserId(userid);
+	if (client > 0 && IsClientInGame(client))
+	{
+		FakeClientCommand(client, "spec_mode 1");
+	}
 }
 
 /* GetLastTarget */
