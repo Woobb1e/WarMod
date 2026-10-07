@@ -8,8 +8,8 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.5.1"
-#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{default}"
+#define PLUGIN_VERSION "3.5"
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 #define NUM_VOTE_MAPS 4
 
@@ -25,17 +25,23 @@ int g_iDontChangeVotes = 0;
 int g_iTotalVoteMaps = 0;
 
 bool g_bHasVoted[MAXPLAYERS + 1];
+int g_iClientVote[MAXPLAYERS + 1];
 bool g_bVoteInProgress = false;
 int g_iVoteTimeRemaining = 0;
 Handle g_hVoteTimer = null;
 
 char g_sWinningMap[64];
 
+
+char g_sNominatedMaps[NUM_VOTE_MAPS][64];
+int g_iNominatorUserID[NUM_VOTE_MAPS];
+int g_iNumNominations = 0;
+
 public Plugin myinfo =
 {
     name        = "WarMod Manager - End Map Vote",
     author      = "@kam.mouh x Woobbie",
-    description = "",
+    description = "End map voting with Nominations",
     version     = PLUGIN_VERSION,
     url         = "https://github.com/kam19m"
 };
@@ -45,12 +51,32 @@ public void OnPluginStart()
     g_cvEndMatchVoteMap = CreateConVar("wm_endmatch_votemap", "1", "Start vote for the next map at the end of a match.", FCVAR_NONE, true, 0.0, true, 1.0);
     g_cvVoteTime        = CreateConVar("wm_endmatch_vote_time", "45", "Time in seconds for map vote countdown.", FCVAR_NONE, true, 5.0, true, 90.0);
 
+    RegConsoleCmd("warmod_nominate", Command_Nominate, "Nominate a map");
+    RegConsoleCmd("warmod_nomlist", Command_Nomlist, "View nominated maps");
+    RegConsoleCmd("warmod_revote", Command_Revote, "Change your vote");
+
+
+    AddCommandListener(Command_Say, "say");
+    AddCommandListener(Command_Say, "say_team");
+    AddCommandListener(Command_RevoteBlock, "sm_revote");
+
     AutoExecConfig(true, "warmod_manager_endmapvote");
+}
+
+public Action Command_RevoteBlock(int client, const char[] command, int argc)
+{
+    return Plugin_Handled;
 }
 
 public void OnAllPluginsLoaded()
 {
     g_cvShowInfo = FindConVar("wm_show_info");
+}
+
+public void OnClientDisconnect(int client)
+{
+    g_bHasVoted[client] = false;
+    g_iClientVote[client] = -1;
 }
 
 public void OnMapStart()
@@ -84,14 +110,27 @@ public Action Timer_StartVoting(Handle timer)
 
 void StartStandaloneMapVote()
 {
-    ResetVoteData();
+
+    for (int i = 0; i < NUM_VOTE_MAPS; i++)
+    {
+        g_sVoteMaps[i][0] = '\0';
+        g_iMapVotes[i] = 0;
+    }
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        g_bHasVoted[i] = false;
+        g_iClientVote[i] = -1;
+    }
+    g_iDontChangeVotes = 0;
+    g_iTotalVoteMaps = 0;
+    g_sWinningMap[0] = '\0';
 
     ArrayList rawList = new ArrayList(ByteCountToCells(64));
     LoadMapsFromMapcycle(rawList);
 
-    if (rawList.Length == 0)
+    if (rawList.Length == 0 && g_iNumNominations == 0)
     {
-        CPrintToChatAll("%s {red}No valid maps found in mapcycle.txt!", PREFIX);
+        CPrintToChatAll("%s No valid maps found in mapcycle.txt!", PREFIX);
         delete rawList;
         return;
     }
@@ -101,11 +140,21 @@ void StartStandaloneMapVote()
 
     g_iTotalVoteMaps = 0;
 
+
+    for (int i = 0; i < g_iNumNominations && g_iTotalVoteMaps < NUM_VOTE_MAPS; i++)
+    {
+        strcopy(g_sVoteMaps[g_iTotalVoteMaps], sizeof(g_sVoteMaps[]), g_sNominatedMaps[i]);
+        g_iMapVotes[g_iTotalVoteMaps] = 0;
+        g_iTotalVoteMaps++;
+    }
+
+
     for (int i = 0; i < rawList.Length; i++)
     {
         int rand = GetRandomInt(i, rawList.Length - 1);
         rawList.SwapAt(i, rand);
     }
+
 
     for (int i = 0; i < rawList.Length && g_iTotalVoteMaps < NUM_VOTE_MAPS; i++)
     {
@@ -114,9 +163,23 @@ void StartStandaloneMapVote()
 
         if (!StrEqual(mapName, currentMap, false))
         {
-            strcopy(g_sVoteMaps[g_iTotalVoteMaps], sizeof(g_sVoteMaps[]), mapName);
-            g_iMapVotes[g_iTotalVoteMaps] = 0;
-            g_iTotalVoteMaps++;
+
+            bool alreadyIn = false;
+            for (int j = 0; j < g_iTotalVoteMaps; j++)
+            {
+                if (StrEqual(mapName, g_sVoteMaps[j], false))
+                {
+                    alreadyIn = true;
+                    break;
+                }
+            }
+
+            if (!alreadyIn)
+            {
+                strcopy(g_sVoteMaps[g_iTotalVoteMaps], sizeof(g_sVoteMaps[]), mapName);
+                g_iMapVotes[g_iTotalVoteMaps] = 0;
+                g_iTotalVoteMaps++;
+            }
         }
     }
 
@@ -124,12 +187,12 @@ void StartStandaloneMapVote()
 
     if (g_iTotalVoteMaps == 0)
     {
-        CPrintToChatAll("%s {red}No alternate maps available in mapcycle.txt!", PREFIX);
+        CPrintToChatAll("%s No alternate maps available in mapcycle.txt!", PREFIX);
         return;
     }
 
     g_hVoteMenu = new Menu(Handler_MapVote);
-    g_hVoteMenu.SetTitle("Chose Next Map:\n-----------------------");
+    g_hVoteMenu.SetTitle("Choose The Next Map:\n-----------------------");
 
     for (int i = 0; i < g_iTotalVoteMaps; i++)
     {
@@ -200,7 +263,8 @@ public int Handler_MapVote(Menu menu, MenuAction action, int param1, int param2)
             if (StrEqual(info, "dontchange"))
             {
                 g_iDontChangeVotes++;
-                CPrintToChat(client, "%s {white}You voted for: {lightgreen}Don't Change", PREFIX);
+                g_iClientVote[client] = 99;
+                CPrintToChatAll("%s Player {green}%N {white}voted for: {lightgreen}Don't Change", PREFIX, client);
             }
             else
             {
@@ -208,9 +272,10 @@ public int Handler_MapVote(Menu menu, MenuAction action, int param1, int param2)
                 if (mapIdx >= 0 && mapIdx < g_iTotalVoteMaps)
                 {
                     g_iMapVotes[mapIdx]++;
+                    g_iClientVote[client] = mapIdx;
                 }
 
-                CPrintToChat(client, "%s {white}You voted for: {lightgreen}%s", PREFIX, display);
+                CPrintToChatAll("%s Player {green}%N {white}voted for: {lightgreen}%s", PREFIX, client, display);
             }
 
         }
@@ -314,14 +379,21 @@ void ResetVoteData()
     {
         g_sVoteMaps[i][0] = '\0';
         g_iMapVotes[i] = 0;
+        
+
+        g_sNominatedMaps[i][0] = '\0';
+        g_iNominatorUserID[i] = 0;
     }
     for (int i = 1; i <= MaxClients; i++)
     {
         g_bHasVoted[i] = false;
+        g_iClientVote[i] = -1;
     }
     g_iDontChangeVotes = 0;
     g_iTotalVoteMaps = 0;
+    g_iNumNominations = 0;
     g_sWinningMap[0] = '\0';
+    g_hVoteTimer = null;
 }
 
 void LoadMapsFromMapcycle(ArrayList list)
@@ -368,4 +440,234 @@ void LoadMapsFromMapcycle(ArrayList list)
     }
 
     delete file;
+}
+
+
+
+
+
+public Action Command_Say(int client, const char[] command, int argc)
+{
+    if (client == 0) return Plugin_Continue;
+
+    char text[192];
+    GetCmdArgString(text, sizeof(text));
+    StripQuotes(text);
+    TrimString(text);
+
+    if (StrEqual(text, "nominate", false) || StrEqual(text, "!nominate", false))
+    {
+        Command_Nominate(client, 0);
+        return Plugin_Continue;
+    }
+    else if (StrEqual(text, "nomlist", false) || StrEqual(text, "!nomlist", false))
+    {
+        Command_Nomlist(client, 0);
+        return Plugin_Continue;
+    }
+    else if (StrEqual(text, "revote", false) || StrEqual(text, "!revote", false))
+    {
+        Command_Revote(client, 0);
+        return Plugin_Continue;
+    }
+
+    return Plugin_Continue;
+}
+
+public Action Command_Nominate(int client, int args)
+{
+    if (client == 0 || g_bVoteInProgress) return Plugin_Handled;
+
+    ArrayList rawList = new ArrayList(ByteCountToCells(64));
+    LoadMapsFromMapcycle(rawList);
+
+    if (rawList.Length == 0)
+    {
+        CPrintToChat(client, "%s No valid maps found.", PREFIX);
+        delete rawList;
+        return Plugin_Handled;
+    }
+
+    char currentMap[64];
+    GetCurrentMap(currentMap, sizeof(currentMap));
+
+    Menu nomMenu = new Menu(Handler_Nominate);
+    nomMenu.SetTitle("Nominate a Map:");
+
+    for (int i = 0; i < rawList.Length; i++)
+    {
+        char mapName[64];
+        rawList.GetString(i, mapName, sizeof(mapName));
+
+        if (StrEqual(mapName, currentMap, false)) continue;
+
+        bool alreadyNominated = false;
+        for (int j = 0; j < g_iNumNominations; j++)
+        {
+            if (StrEqual(mapName, g_sNominatedMaps[j], false))
+            {
+                alreadyNominated = true;
+                break;
+            }
+        }
+        
+        if (alreadyNominated)
+        {
+            char display[128];
+            Format(display, sizeof(display), "%s [Nominated]", mapName);
+            nomMenu.AddItem(mapName, display, ITEMDRAW_DISABLED);
+        }
+        else
+        {
+            nomMenu.AddItem(mapName, mapName);
+        }
+    }
+    
+    delete rawList;
+
+    if (nomMenu.ItemCount == 0)
+    {
+        CPrintToChat(client, "%s No available maps to nominate.", PREFIX);
+        delete nomMenu;
+        return Plugin_Handled;
+    }
+
+    nomMenu.Display(client, MENU_TIME_FOREVER);
+    return Plugin_Handled;
+}
+
+public int Handler_Nominate(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_Select)
+    {
+        int client = param1;
+        if (g_bVoteInProgress) return 0;
+
+        char mapName[64];
+        menu.GetItem(param2, mapName, sizeof(mapName));
+
+
+        for (int j = 0; j < g_iNumNominations; j++)
+        {
+            if (StrEqual(mapName, g_sNominatedMaps[j], false))
+            {
+                CPrintToChat(client, "%s {red}That map was just nominated by someone else!", PREFIX);
+                return 0;
+            }
+        }
+
+        int userId = GetClientUserId(client);
+        int existingIndex = -1;
+        for (int j = 0; j < g_iNumNominations; j++)
+        {
+            if (g_iNominatorUserID[j] == userId)
+            {
+                existingIndex = j;
+                break;
+            }
+        }
+
+        if (existingIndex != -1)
+        {
+
+            strcopy(g_sNominatedMaps[existingIndex], sizeof(g_sNominatedMaps[]), mapName);
+            CPrintToChatAll("%s Player {green}%N {white}changed their nomination to {lightgreen}%s", PREFIX, client, mapName);
+        }
+        else
+        {
+            if (g_iNumNominations >= NUM_VOTE_MAPS)
+            {
+                CPrintToChat(client, "%s {red}Nominations are full!", PREFIX);
+                return 0;
+            }
+
+            g_iNominatorUserID[g_iNumNominations] = userId;
+            strcopy(g_sNominatedMaps[g_iNumNominations], sizeof(g_sNominatedMaps[]), mapName);
+            g_iNumNominations++;
+
+            CPrintToChatAll("%s Player {green}%N {white}nominated {lightgreen}%s", PREFIX, client, mapName);
+        }
+    }
+    else if (action == MenuAction_End)
+    {
+        delete menu;
+    }
+    return 0;
+}
+
+public Action Command_Nomlist(int client, int args)
+{
+    if (client == 0) return Plugin_Handled;
+
+    if (g_iNumNominations == 0)
+    {
+        CPrintToChat(client, "%s No maps have been nominated yet.", PREFIX);
+        return Plugin_Handled;
+    }
+
+    Menu nomlistMenu = new Menu(Handler_Nomlist);
+    nomlistMenu.SetTitle("Nominated Maps:");
+
+    for (int i = 0; i < g_iNumNominations; i++)
+    {
+        char display[128];
+        int nomClient = GetClientOfUserId(g_iNominatorUserID[i]);
+        if (nomClient > 0 && IsClientInGame(nomClient))
+        {
+            Format(display, sizeof(display), "%s [%N]", g_sNominatedMaps[i], nomClient);
+        }
+        else
+        {
+            Format(display, sizeof(display), "%s [Disconnected]", g_sNominatedMaps[i]);
+        }
+        nomlistMenu.AddItem("", display, ITEMDRAW_DISABLED);
+    }
+
+    nomlistMenu.ExitButton = true;
+    nomlistMenu.Display(client, MENU_TIME_FOREVER);
+
+    return Plugin_Handled;
+}
+
+public int Handler_Nomlist(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_End)
+    {
+        delete menu;
+    }
+    return 0;
+}
+
+public Action Command_Revote(int client, int args)
+{
+    if (client == 0) return Plugin_Handled;
+
+    if (!g_bVoteInProgress)
+    {
+        return Plugin_Handled;
+    }
+    
+    if (g_bHasVoted[client])
+    {
+        int prevVote = g_iClientVote[client];
+        if (prevVote == 99)
+        {
+            if (g_iDontChangeVotes > 0) g_iDontChangeVotes--;
+        }
+        else if (prevVote >= 0 && prevVote < g_iTotalVoteMaps)
+        {
+            if (g_iMapVotes[prevVote] > 0) g_iMapVotes[prevVote]--;
+        }
+        
+        g_bHasVoted[client] = false;
+        g_iClientVote[client] = -1;
+        
+    }
+    
+    if (g_hVoteMenu != null)
+    {
+        g_hVoteMenu.Display(client, MENU_TIME_FOREVER);
+    }
+    
+    return Plugin_Handled;
 }
