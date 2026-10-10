@@ -16,7 +16,7 @@ public Plugin myinfo =
     name = "WarMod Manager - Ask System",
     author = "insta: @kam.mouh",
     description = "Allows a player to ask a spectator to replace them.",
-    version = "1.2",
+    version = "1.3",
     url = "https://github.com/kam19m"
 };
 
@@ -50,6 +50,10 @@ public void OnClientDisconnect(int client)
     for (int i = 1; i <= MaxClients; i++)
     {
         if (g_iReplaceTarget[i] == GetClientUserId(client))
+        {
+            g_iReplaceTarget[i] = 0;
+        }
+        if (GetClientUserId(i) == GetClientUserId(client))
         {
             g_iReplaceTarget[i] = 0;
         }
@@ -99,6 +103,14 @@ public Action Command_Say(int client, const char[] command, int args)
 
 void AttemptAsk(int client)
 {
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (g_iReplaceTarget[i] == GetClientUserId(client))
+        {
+            WM_CPrintToChat(client, "%t", "Already asking");
+            return;
+        }
+    }
     Menu menu = new Menu(Handler_AskMenu);
     menu.SetTitle("%T\n ", "SelectSpectator", client);
 
@@ -211,6 +223,11 @@ public int Handler_AskPanel(Menu menu, MenuAction action, int param1, int param2
             return 0; 
         }
 
+        if (!g_bIsMatchLive || GetClientTeam(asker) <= 1)
+        {
+            g_iReplaceTarget[param1] = 0;
+            return 0;
+        }
         if (param2 == 1) 
         {
             ReplacePlayers(asker, param1);
@@ -231,10 +248,26 @@ void ReplacePlayers(int asker, int spectator)
     int money = GetEntProp(asker, Prop_Send, "m_iAccount");
     int playerClass = GetEntProp(asker, Prop_Send, "m_iClass");
 
+    char activeWeapon[64];
+    activeWeapon[0] = '\0';
+    if (IsPlayerAlive(asker))
+    {
+        int activeEnt = GetEntPropEnt(asker, Prop_Send, "m_hActiveWeapon");
+        if (activeEnt > MaxClients && IsValidEntity(activeEnt))
+        {
+            GetEdictClassname(activeEnt, activeWeapon, sizeof(activeWeapon));
+        }
+    }
     CS_SwitchTeam(spectator, team);
     SetEntProp(spectator, Prop_Send, "m_iClass", playerClass);
     SetEntProp(spectator, Prop_Data, "m_iFrags", frags);
     SetEntProp(spectator, Prop_Data, "m_iDeaths", deaths);
+    int playerManager = FindEntityByClassname(-1, "cs_player_manager");
+    if (playerManager != -1)
+    {
+        SetEntProp(playerManager, Prop_Send, "m_iFrags", frags, _, spectator);
+        SetEntProp(playerManager, Prop_Send, "m_iDeaths", deaths, _, spectator);
+    }
     SetEntProp(spectator, Prop_Send, "m_iAccount", money);
 
     if (IsPlayerAlive(asker))
@@ -253,6 +286,10 @@ void ReplacePlayers(int asker, int spectator)
         SetEntityHealth(spectator, health);
         SetEntProp(spectator, Prop_Send, "m_ArmorValue", armor);
         SetEntProp(spectator, Prop_Send, "m_bHasHelmet", hasHelmet ? 1 : 0);
+        if (GetClientTeam(asker) == CS_TEAM_CT && GetEntProp(asker, Prop_Send, "m_bHasDefuser") != 0)
+        {
+            SetEntProp(spectator, Prop_Send, "m_bHasDefuser", 1);
+        }
         TeleportEntity(spectator, vecPos, vecAng, vecVeloc);
 
         char weaponsToGive[32][64];
@@ -268,6 +305,12 @@ void ReplacePlayers(int asker, int spectator)
             {
                 GetEdictClassname(wep, weaponsToGive[weaponCount], sizeof(weaponsToGive[]));
                 
+                if (StrEqual(weaponsToGive[weaponCount], "weapon_c4", false))
+                {
+                    CS_DropWeapon(asker, wep, true, false);
+                    wep = GetPlayerWeaponSlot(asker, i);
+                    continue;
+                }
                 weaponClips[weaponCount] = GetEntProp(wep, Prop_Send, "m_iClip1");
                 int ammoType = GetEntProp(wep, Prop_Send, "m_iPrimaryAmmoType");
                 weaponAmmoTypes[weaponCount] = ammoType;
@@ -307,6 +350,10 @@ void ReplacePlayers(int asker, int spectator)
                 if (weaponAmmoTypes[i] != -1 && weaponReserves[i] != -1)
                     SetEntProp(spectator, Prop_Send, "m_iAmmo", weaponReserves[i], _, weaponAmmoTypes[i]);
             }
+        }
+        if (activeWeapon[0] != '\0')
+        {
+            FakeClientCommand(spectator, "use %s", activeWeapon);
         }
     }
 
