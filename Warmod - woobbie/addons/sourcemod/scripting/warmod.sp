@@ -10,7 +10,7 @@
 
 /* Chat look */
 
-#define PREFIX       "{lightgreen}[{default}LN{lightgreen}]"
+#define PREFIX       "{lightgreen}[{default}LN{lightgreen}]{default}"
 
 /* player info */
 
@@ -192,14 +192,10 @@ new bool:g_bWarmupApplied = false;
 public Plugin:myinfo = {
 
 	name = "warmod",
-
-	author = "Woobbie & Kam x GameTech",
-
+	author = "Woobbie & @Kam.moh x GameTech",
 	description = WM_DESCRIPTION,
-
 	version = WM_VERSION,
-
-	url = ""
+	url = "https://github.com/Woobb1e/WarMod"
 
 };
 
@@ -1851,7 +1847,7 @@ public Event_Round_Freeze_End(Handle:event, const String:name[], bool:dontBroadc
 		RestorePlayerScores();
 	}
 
-	if (!g_live || g_t_knife)
+	if ((!g_live && !g_match) || g_t_knife)
 	{
 		for (new i = 1; i <= MaxClients; i++)
 		{
@@ -2543,7 +2539,7 @@ public Event_Item_Pickup(Handle:event, const String:name[], bool:dontBroadcast)
 		new String:item[64];
 		GetEventString(event, "item", item, sizeof(item));
 
-		if (!g_live || g_t_knife)
+		if ((!g_live && !g_match) || g_t_knife)
 		{
 			if (StrContains(item, "hegren", false) != -1 || 
 				/* StrContains */
@@ -3334,7 +3330,7 @@ ExecuteLiveOn3(bool:e_war)
 			CreateDirectory(full_dir_path, 511);
 		}
 
-		new String:file_prefix[1];
+		new String:file_prefix[2];
 		if (GetConVarBool(g_h_prefix_logs))
 		{
 			file_prefix = "_";
@@ -3409,6 +3405,7 @@ stock LiveOn3Override()
 	BuildPath(Path_SM, path, sizeof(path), "configs/warmod_live_override.txt");
 	if (!FileToKeyValues(kv, path))
 	{
+		CloseHandle(kv);
 		return false;
 	}
 	new String:text[128];
@@ -3541,6 +3538,7 @@ stock KnifeOn3Override()
 	BuildPath(Path_SM, path, sizeof(path), "configs/warmod_live_override_knife.txt");
 	if (!FileToKeyValues(kv, path))
 	{
+		CloseHandle(kv);
 		return false;
 	}
 	new String:text[128];
@@ -4358,9 +4356,10 @@ public Action:SayChat(client, args)
 		new start_index;
 		GetCmdArgString(text, sizeof(text));
 
-		if (text[strlen(text)-1] == '"')
+		new text_len = strlen(text);
+		if (text_len > 0 && text[text_len-1] == '"')
 		{
-			text[strlen(text)-1] = '\0';
+			text[text_len-1] = '\0';
 			start_index = 1;
 		}
 
@@ -4463,9 +4462,10 @@ public Action:SayTeamChat(client, args)
 		GetCmdArgString(text, sizeof(text));
 
 		new start_index;
-		if (text[strlen(text)-1] == '"')
+		new text_len = strlen(text);
+		if (text_len > 0 && text[text_len-1] == '"')
 		{
-			text[strlen(text)-1] = '\0';
+			text[text_len-1] = '\0';
 			start_index = 1;
 		}
 
@@ -4892,7 +4892,7 @@ LogPlayers()
 	new String:authid[32];
 	new String:team[32];
 	new String:authip[32];
-	for (new i = 1; i < MaxClients; i++)
+	for (new i = 1; i <= MaxClients; i++)
 	{
 		if (IsClientInGame(i) && GetClientTeam(i) > 1 && !IsFakeClient(i))
 		{
@@ -4925,7 +4925,7 @@ public Action:Stats_Trace(Handle:timer)
 	if (GetConVarBool(g_h_stats_enabled))
 	{
 		new String:log_string[256];
-		for (new i = 1; i < MaxClients; i++)
+		for (new i = 1; i <= MaxClients; i++)
 		{
 			if (IsClientInGame(i) && GetClientTeam(i) > 1 && !IsFakeClient(i) && IsPlayerAlive(i))
 			{
@@ -4934,6 +4934,7 @@ public Action:Stats_Trace(Handle:timer)
 			}
 		}
 	}
+	return Plugin_Continue;
 }
 
 /* RenameLogs */
@@ -5817,7 +5818,7 @@ GetFirstTarget(team)
 
 public OnEntityCreated(entity, const String:classname[])
 {
-	if (!g_live && (StrContains(classname, "weapon_") == 0 || StrContains(classname, "item_") == 0))
+	if (!g_live && !g_match && (StrContains(classname, "weapon_") == 0 || StrContains(classname, "item_") == 0))
 	{
 		g_bCleanWeaponsDirty = true;
 
@@ -5946,17 +5947,17 @@ public Action:Timer_Countdown(Handle:timer)
 	{
 		decl String:buffer[64];
 		Format(buffer, sizeof(buffer), "%t", "Starting In", g_iCountdown);
+		new Handle:panel = CreatePanel();
+		SetPanelTitle(panel, buffer);
+
 		for (new i_player = 1; i_player <= MaxClients; i_player++)
 		{
 			if (IsClientInGame(i_player) && !IsFakeClient(i_player))
 			{
-				new Handle:panel = CreatePanel();
-				SetPanelTitle(panel, buffer);
-
 				SendPanelToClient(panel, i_player, Handler_DoNothing, 1);
-				CloseHandle(panel);
 			}
 		}
+		CloseHandle(panel);
 
 		g_iCountdown--;
 		return Plugin_Continue;
