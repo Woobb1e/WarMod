@@ -8,18 +8,16 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.4.7"
+#define PLUGIN_VERSION "1.4.8"
 
 /* Chat prefix */
 
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
 
-native void Warmod_ForceLive();
 native int Warmod_CancelHalfAutoLive();
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
-	MarkNativeAsOptional("Warmod_ForceLive");
 	MarkNativeAsOptional("Warmod_CancelHalfAutoLive");
 	return APLRes_Success;
 }
@@ -37,13 +35,11 @@ ConVar g_cvEnable;
 ConVar g_cvTime;
 ConVar g_cvBanTime;
 ConVar g_cvShowCounter;
-ConVar g_cvReadySystem;
 
 Handle g_hCheckTimer = INVALID_HANDLE;
 int g_iTicks[MAXPLAYERS + 1];
 int g_iElapsed = 0;
 bool g_bKickedThisHalf = false;
-bool g_bForceLiveSent = false;
 
 public void OnPluginStart()
 {
@@ -53,7 +49,6 @@ public void OnPluginStart()
 	g_cvTime = CreateConVar("wm_liveguard_time", "30", "Countdown seconds before kick/ban for unpicked players", FCVAR_NOTIFY, true, 5.0, true, 120.0);
 	g_cvBanTime = CreateConVar("wm_liveguard_ban_time", "0", "0 = kick only, >0 = ban duration in minutes", FCVAR_NOTIFY, true, 0.0, true, 10080.0);
 	g_cvShowCounter = CreateConVar("wm_liveguard_show_counter", "1", "Show on-screen countdown panel to unpicked players (1 = on, 0 = off)", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	g_cvReadySystem = FindConVar("wm_ready_system");
 }
 
 public void OnMapStart()
@@ -163,10 +158,10 @@ public Action Timer_LiveGuardCheck(Handle timer)
 					SetGlobalTransTarget(i);
 					char ok[64];
 					Format(ok, sizeof(ok), "%t", "LiveGuard_Respawned");
-					Handle panel = CreatePanel();
+					Panel panel = new Panel();
 					SetPanelTitle(panel, ok);
 					SendPanelToClient(panel, i, Handler_DoNothing, 2);
-					CloseHandle(panel);
+					delete panel;
 				}
 			}
 			continue;
@@ -189,10 +184,10 @@ public Action Timer_LiveGuardCheck(Handle timer)
 				char title[64];
 				Format(title, sizeof(title), "%t", "LiveGuard_Panel_Title", remaining);
 
-				Handle panel = CreatePanel();
+				Panel panel = new Panel();
 				SetPanelTitle(panel, title);
 				SendPanelToClient(panel, i, Handler_DoNothing, 1);
-				CloseHandle(panel);
+				delete panel;
 			}
 		}
 	}
@@ -201,30 +196,22 @@ public Action Timer_LiveGuardCheck(Handle timer)
 	{
 		if (g_iElapsed > 2)
 		{
-			MaybeForceLive();
 			g_hCheckTimer = INVALID_HANDLE;
 			return Plugin_Stop;
 		}
 		return Plugin_Continue;
 	}
 
-	g_bForceLiveSent = false;
 	return Plugin_Continue;
-}
-
-void MaybeForceLive()
-{
-    return;
 }
 
 bool IsWaitingForClass(int client)
 {
-	if (IsPlayerAlive(client))
+	if (!IsClientInGame(client) || IsFakeClient(client))
 	{
 		return false;
 	}
-
-	if (!IsClientInGame(client) || IsFakeClient(client))
+	if (IsPlayerAlive(client))
 	{
 		return false;
 	}
@@ -264,12 +251,11 @@ void EnforceAction(int client)
 		WM_CPrintToChatAll("%t", "LiveGuard_Kick_Broadcast", name);
 	}
 
-	if (LibraryExists("warmod"))
+	if (GetFeatureStatus(FeatureType_Native, "Warmod_CancelHalfAutoLive") == FeatureStatus_Available)
 	{
 		Warmod_CancelHalfAutoLive();
 	}
 	g_bKickedThisHalf = true;
-	g_bForceLiveSent = false;
 }
 
 void StopCheck()
@@ -289,7 +275,6 @@ void ResetState()
 	}
 	g_iElapsed = 0;
 	g_bKickedThisHalf = false;
-	g_bForceLiveSent = false;
 }
 
 stock void WM_CPrintToChatAll(const char[] format, any ...)
