@@ -22,7 +22,7 @@
 
 /* Chat prefix */
 
-#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{default}"
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 int     g_iMode;
 int     g_iDiscipline;
