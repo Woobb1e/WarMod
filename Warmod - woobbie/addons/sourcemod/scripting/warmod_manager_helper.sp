@@ -13,7 +13,7 @@
 
 /* Chat prefix */
 
-#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{default}"
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 #define JOINSTATE_PICKING_CLASS 2
 
