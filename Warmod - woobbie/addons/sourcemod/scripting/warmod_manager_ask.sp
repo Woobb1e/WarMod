@@ -9,7 +9,7 @@
 
 /* Chat prefix */
 
-#define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 public Plugin myinfo = 
 {
