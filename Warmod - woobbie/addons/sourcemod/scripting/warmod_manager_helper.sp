@@ -9,11 +9,11 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.3.7"
+#define PLUGIN_VERSION "1.3.8"
 
 /* Chat prefix */
 
-#define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{default}"
 
 #define JOINSTATE_PICKING_CLASS 2
 
@@ -29,8 +29,10 @@ public Plugin myinfo =
 // CVars & State
 
 ConVar  g_cvEnable;
-ConVar  g_cvStatus;
 ConVar  g_cvTeamTarget;
+ConVar  g_cvCapStatus;
+ConVar  g_cvFight;
+ConVar  g_cvMaxPlayers;
 
 bool    g_bLive;
 bool    g_bMatchLive;
@@ -54,7 +56,6 @@ public void OnPluginStart()
 	LoadTranslations("warmod_manager/helper");
 	g_cvEnable = CreateConVar("wm_helper_enable", "1", "Enable/disable WarMod Manager Helper", 0, true, 0.0, true, 1.0);
 
-	g_cvStatus     = FindConVar("wm_status");
 	g_cvTeamTarget = CreateConVar("wm_team_target", "1", "Helper authority: full match team lock - blocks team changes during live rounds and breaks (incl. spectator/auto-assign), opens the class menu on re-select during breaks/warmup (1 = on, 0 = free switching)", 0, true, 0.0, true, 1.0);
 	HookEvent("player_spawn", Event_PlayerSpawn, EventHookMode_Post);
 	HookEvent("player_team",  Event_PlayerTeam,  EventHookMode_Post);
@@ -67,8 +68,10 @@ public void OnPluginStart()
 
 public void OnAllPluginsLoaded()
 {
-	if (g_cvStatus == null)     g_cvStatus     = FindConVar("wm_status");
 	if (g_cvTeamTarget == null) g_cvTeamTarget = FindConVar("wm_team_target");
+	if (g_cvCapStatus == null)  g_cvCapStatus  = FindConVar("wm_captain_status");
+	if (g_cvFight == null)      g_cvFight      = FindConVar("wm_captains_fight_active");
+	if (g_cvMaxPlayers == null) g_cvMaxPlayers = FindConVar("wm_max_players");
 }
 
 public void OnMapStart()
@@ -89,8 +92,7 @@ public void OnClientDisconnect(int client)
 
 int GetMaxPlayersPerTeam()
 {
-	ConVar cvMax = FindConVar("wm_max_players");
-	int maxTotal = (cvMax != null) ? cvMax.IntValue : 10;
+	int maxTotal = (g_cvMaxPlayers != null) ? g_cvMaxPlayers.IntValue : 10;
 	if (maxTotal <= 0)
 	{
 		return 0;
@@ -155,9 +157,13 @@ void KillPlayerGuaranteed(int client)
 
 	for (int slot = 0; slot <= 4; slot++)
 	{
-		int weapon = GetPlayerWeaponSlot(client, slot);
-		if (weapon > 0 && IsValidEntity(weapon))
+		int weapon;
+		while ((weapon = GetPlayerWeaponSlot(client, slot)) != -1)
 		{
+			if (weapon <= 0 || !IsValidEntity(weapon))
+			{
+				break;
+			}
 			RemovePlayerItem(client, weapon);
 			AcceptEntityInput(weapon, "Kill");
 		}
@@ -176,7 +182,16 @@ void KillPlayerGuaranteed(int client)
 		SDKHooks_TakeDamage(client, 0, 0, 10000.0, DMG_GENERIC);
 	}
 
-	RemovePlayerRagdoll(client);
+	RequestFrame(Frame_RemoveRagdollAfterSuicide, GetClientUserId(client));
+}
+
+public void Frame_RemoveRagdollAfterSuicide(any data)
+{
+	int client = GetClientOfUserId(view_as<int>(data));
+	if (client > 0 && IsClientInGame(client))
+	{
+		RemovePlayerRagdoll(client);
+	}
 }
 
 public Action Timer_ExecuteSwapMenus(Handle timer)
@@ -247,6 +262,7 @@ public void Warmod_OnWarmup()
 public void OnResetHalf()
 {
 	g_bLive = false;
+	g_bMatchLive = false;
 	ClearAllWaiting();
 	g_bSwapSeen = false;
 }
@@ -296,16 +312,19 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 		return;
 	}
 
-	ConVar cvFight = FindConVar("wm_captains_fight_active");
-	if (cvFight != null && cvFight.BoolValue)
+	if (g_bSwapSeen)
 	{
 		return;
 	}
 
-	ConVar cvCapStatus = FindConVar("wm_captain_status");
-	if (cvCapStatus != null)
+	if (g_cvFight != null && g_cvFight.BoolValue)
 	{
-		int capStatus = cvCapStatus.IntValue;
+		return;
+	}
+
+	if (g_cvCapStatus != null)
+	{
+		int capStatus = g_cvCapStatus.IntValue;
 		if (capStatus == 6 || capStatus == 7) // 6 = KNIFE_ROUND, 7 = KNIFE_VOTE
 		{
 			return;
@@ -362,6 +381,10 @@ public Action Timer_DelayedClassMenu(Handle timer, DataPack pack)
 		return Plugin_Stop;
 	}
 	if (!HelperEnabled() || g_bLive || GetClientTeam(client) <= 1)
+	{
+		return Plugin_Stop;
+	}
+	if (g_bSwapSeen)
 	{
 		return Plugin_Stop;
 	}
@@ -424,15 +447,13 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 
 public Action Listener_JoinTeam(int client, const char[] command, int argc)
 {
-	ConVar cvCapStatus = FindConVar("wm_captain_status");
-	int capStatus = (cvCapStatus != null) ? cvCapStatus.IntValue : 0;
+	int capStatus = (g_cvCapStatus != null) ? g_cvCapStatus.IntValue : 0;
 	if ((capStatus >= 1 && capStatus <= 3) || capStatus == 4)
 	{
 		return Plugin_Continue;
 	}
 
-	ConVar cvFight = FindConVar("wm_captains_fight_active");
-	if (cvFight != null && cvFight.BoolValue)
+	if (g_cvFight != null && g_cvFight.BoolValue)
 	{
 		return Plugin_Continue;
 	}
@@ -539,6 +560,17 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 public Action Listener_JoinClass(int client, const char[] command, int argc)
 {
 	if (!HelperEnabled() || client <= 0 || client > MaxClients || !IsClientInGame(client))
+	{
+		return Plugin_Continue;
+	}
+
+	int capStatus = (g_cvCapStatus != null) ? g_cvCapStatus.IntValue : 0;
+	if ((capStatus >= 1 && capStatus <= 3) || capStatus == 4)
+	{
+		return Plugin_Continue;
+	}
+
+	if (g_cvFight != null && g_cvFight.BoolValue)
 	{
 		return Plugin_Continue;
 	}
