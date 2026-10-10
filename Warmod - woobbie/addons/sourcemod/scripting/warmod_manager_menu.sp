@@ -7,12 +7,14 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION  "1.3.5"
+#define PLUGIN_VERSION  "1.3.6"
 #define MODE_WARMOD     0
 #define MODE_MIX        1
-#define DISC_5V5        0
+#define DISC_1V1        0
 #define DISC_2V2        1
-#define DISC_1V1        2
+#define DISC_3V3        2
+#define DISC_5V5        3
+#define DISC_6V6        4
 #define ROUNDS_15       0
 #define ROUNDS_12       1
 #define ROUNDS_9        2
@@ -20,7 +22,7 @@
 
 /* Chat prefix */
 
-#define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{default}"
 
 int     g_iMode;
 int     g_iDiscipline;
@@ -32,6 +34,7 @@ ConVar  g_cvMaxPlayers = null;
 ConVar  g_cvMinReady = null;
 ConVar  g_cvMatchConfig = null;
 ConVar  g_cvReadySystem = null;
+ConVar  g_cvMaxRounds = null;
 
 native bool Warmod_SetReadySystem(bool enable);
 native void Warmod_LaunchWarmup();
@@ -66,7 +69,7 @@ public void OnPluginStart() {
     RegAdminCmd("sm_wm", cmd_warmix, ADMFLAG_CUSTOM1, "Open WarMod Manager menu (short)");
     RegConsoleCmd("wm", cmd_warmix, "Open WarMod Manager menu (short)");
     RegAdminCmd("sm_warmix_mode", cmd_admin_mode, ADMFLAG_CUSTOM1, "Set match mode (0=WarMod, 1=Mix)");
-    RegAdminCmd("sm_warmix_disc", cmd_admin_discipline, ADMFLAG_CUSTOM1, "Set discipline (0=5v5, 1=2v2, 2=1v1)");
+    RegAdminCmd("sm_warmix_disc", cmd_admin_discipline, ADMFLAG_CUSTOM1, "Set discipline (0=1v1, 1=2v2, 2=3v3, 3=5v5, 4=6v6)");
     RegAdminCmd("sm_warmix_rounds", cmd_admin_rounds, ADMFLAG_CUSTOM1, "Set rounds (0=MR15, 1=MR12, 2=MR9, 3=MR6)");
     RegAdminCmd("sm_warmix_loadcfg", cmd_reload_config, ADMFLAG_CUSTOM1, "Reload settings from config file");
     RegAdminCmd("sm_warmix_save", cmd_save_config, ADMFLAG_CUSTOM1, "Save current settings to config file");
@@ -120,8 +123,6 @@ void RequestReassert(float delay = 1.0) {
     CreateTimer(delay, Timer_ReassertSettings, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
-void apply_menu_settings();
-
 public Action cmd_warmix(int client, int args) {
     if (!is_valid_client(client)) {
         return Plugin_Handled;
@@ -154,12 +155,16 @@ void show_main_menu(int client) {
     Format(sItem, sizeof(sItem), "%T: %s", "Menu_Mode", client, sValue);
     menu.AddItem("mode", sItem);
 
-    if (g_iDiscipline == DISC_5V5)
-        Format(sValue, sizeof(sValue), "5v5");
+    if (g_iDiscipline == DISC_1V1)
+        Format(sValue, sizeof(sValue), "1v1");
     else if (g_iDiscipline == DISC_2V2)
         Format(sValue, sizeof(sValue), "2v2");
+    else if (g_iDiscipline == DISC_3V3)
+        Format(sValue, sizeof(sValue), "3v3");
+    else if (g_iDiscipline == DISC_5V5)
+        Format(sValue, sizeof(sValue), "5v5");
     else
-        Format(sValue, sizeof(sValue), "1v1");
+        Format(sValue, sizeof(sValue), "6v6");
     Format(sItem, sizeof(sItem), "%T: %s", "Menu_Discipline", client, sValue);
     menu.AddItem("discipline", sItem);
 
@@ -189,7 +194,7 @@ public int main_menu_handler(Menu menu, MenuAction action, int param1, int param
             if (StrEqual(info, "mode")) {
                 g_iMode = (g_iMode + 1) % 2;
             } else if (StrEqual(info, "discipline")) {
-                g_iDiscipline = (g_iDiscipline + 1) % 3;
+                g_iDiscipline = (g_iDiscipline + 1) % 5;
             } else if (StrEqual(info, "rounds")) {
                 g_iRounds = (g_iRounds + 1) % 4;
             } else if (StrEqual(info, "listen")) {
@@ -244,12 +249,16 @@ public int main_menu_handler(Menu menu, MenuAction action, int param1, int param
         iRounds = 6;
     }
 
-    if (g_iDiscipline == DISC_5V5)
-        iPlayers = 10;
+    if (g_iDiscipline == DISC_1V1)
+        iPlayers = 2;
     else if (g_iDiscipline == DISC_2V2)
         iPlayers = 4;
+    else if (g_iDiscipline == DISC_3V3)
+        iPlayers = 6;
+    else if (g_iDiscipline == DISC_5V5)
+        iPlayers = 10;
     else
-        iPlayers = 2;
+        iPlayers = 12;
 
     if (can_control_warmod())
     {
@@ -257,7 +266,12 @@ public int main_menu_handler(Menu menu, MenuAction action, int param1, int param
     }
 
     apply_menu_settings();
-    ServerCommand("wm_max_rounds %d", iRounds);
+    if (g_cvMaxRounds == null) {
+        g_cvMaxRounds = FindConVar("wm_max_rounds");
+    }
+    if (g_cvMaxRounds != null) {
+        g_cvMaxRounds.IntValue = iRounds;
+    }
 
     RequestReassert(1.5);
 
@@ -276,12 +290,16 @@ public int main_menu_handler(Menu menu, MenuAction action, int param1, int param
         strcopy(sMode, sizeof(sMode), "Mix");
 
     char sDiscipline[8];
-    if (g_iDiscipline == DISC_5V5)
-        strcopy(sDiscipline, sizeof(sDiscipline), "5v5");
+    if (g_iDiscipline == DISC_1V1)
+        strcopy(sDiscipline, sizeof(sDiscipline), "1v1");
     else if (g_iDiscipline == DISC_2V2)
         strcopy(sDiscipline, sizeof(sDiscipline), "2v2");
+    else if (g_iDiscipline == DISC_3V3)
+        strcopy(sDiscipline, sizeof(sDiscipline), "3v3");
+    else if (g_iDiscipline == DISC_5V5)
+        strcopy(sDiscipline, sizeof(sDiscipline), "5v5");
     else
-        strcopy(sDiscipline, sizeof(sDiscipline), "1v1");
+        strcopy(sDiscipline, sizeof(sDiscipline), "6v6");
 
     WM_CPrintToChat(client, "%t", "Menu_Applied", sMode, sDiscipline, iRounds);
     return Plugin_Stop;
@@ -301,7 +319,17 @@ bool can_control_warmod()
 }
 
 void apply_menu_settings() {
-    int iPlayers = (g_iDiscipline == DISC_5V5) ? 10 : ((g_iDiscipline == DISC_2V2) ? 4 : 2);
+    int iPlayers;
+    if (g_iDiscipline == DISC_1V1)
+        iPlayers = 2;
+    else if (g_iDiscipline == DISC_2V2)
+        iPlayers = 4;
+    else if (g_iDiscipline == DISC_3V3)
+        iPlayers = 6;
+    else if (g_iDiscipline == DISC_5V5)
+        iPlayers = 10;
+    else
+        iPlayers = 12;
     int iRnd = (g_iRounds == ROUNDS_15) ? 15 : (g_iRounds == ROUNDS_12) ? 12 : (g_iRounds == ROUNDS_9) ? 9 : 6;
 
     char sMatchConfig[64];
@@ -355,7 +383,7 @@ void load_settings() {
 
         if (g_iMode < 0 || g_iMode > 1)
             g_iMode = MODE_WARMOD;
-        if (g_iDiscipline < 0 || g_iDiscipline > 2)
+        if (g_iDiscipline < 0 || g_iDiscipline > 4)
             g_iDiscipline = DISC_5V5;
         if (g_iRounds < 0 || g_iRounds > 3)
             g_iRounds = ROUNDS_15;
@@ -409,7 +437,7 @@ public Action cmd_admin_discipline(int client, int args) {
     GetCmdArg(1, sArg, sizeof(sArg));
     int iValue = StringToInt(sArg);
 
-    if (iValue < 0 || iValue > 2) {
+    if (iValue < 0 || iValue > 4) {
         WM_CReplyToCommand(client, "%t", "Menu_Invalid_Disc");
         return Plugin_Handled;
     }
@@ -418,7 +446,17 @@ public Action cmd_admin_discipline(int client, int args) {
 
     save_settings();
     apply_menu_settings();
-    int iPlayers = (g_iDiscipline == DISC_5V5) ? 10 : ((g_iDiscipline == DISC_2V2) ? 4 : 2);
+    int iPlayers;
+    if (g_iDiscipline == DISC_1V1)
+        iPlayers = 2;
+    else if (g_iDiscipline == DISC_2V2)
+        iPlayers = 4;
+    else if (g_iDiscipline == DISC_3V3)
+        iPlayers = 6;
+    else if (g_iDiscipline == DISC_5V5)
+        iPlayers = 10;
+    else
+        iPlayers = 12;
     WM_CReplyToCommand(client, "%t", "Menu_Disc_Saved", iPlayers / 2, iPlayers / 2);
     return Plugin_Handled;
 }
@@ -465,7 +503,7 @@ public Action cmd_show_status(int client, int args) {
     strcopy(sMode, sizeof(sMode), (g_iMode == MODE_WARMOD) ? "WarMod" : "Mix");
 
     char sDisc[8];
-    strcopy(sDisc, sizeof(sDisc), (g_iDiscipline == DISC_5V5) ? "5v5" : (g_iDiscipline == DISC_2V2) ? "2v2" : "1v1");
+    strcopy(sDisc, sizeof(sDisc), (g_iDiscipline == DISC_1V1) ? "1v1" : (g_iDiscipline == DISC_2V2) ? "2v2" : (g_iDiscipline == DISC_3V3) ? "3v3" : (g_iDiscipline == DISC_5V5) ? "5v5" : "6v6");
 
     int iRnd = (g_iRounds == ROUNDS_15) ? 15 : (g_iRounds == ROUNDS_12) ? 12 : (g_iRounds == ROUNDS_9) ? 9 : 6;
 
