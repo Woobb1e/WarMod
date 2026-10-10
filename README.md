@@ -1,4 +1,4 @@
-# WarMod & WarMod Manager `1.8.7`
+# WarMod & WarMod Manager `1.9.0`
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
