@@ -12,7 +12,7 @@
 
 /* Chat prefix */
 
-#define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 native int Warmod_CancelHalfAutoLive();
 
