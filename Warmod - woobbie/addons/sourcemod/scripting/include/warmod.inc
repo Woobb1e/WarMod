@@ -53,278 +53,104 @@
    4 = drafting, 5 = ready check, 6 = knife round, 7 = knife vote,
    8 = halftime ready. */
 
-#define WM_VERSION "1.8.7"
+#define WM_VERSION "1.9.0"
 #define WM_DESCRIPTION "An automative service for CS:S V34 competitive matches, developed by GameTech, modified by Woobie & Kam"
 
 
 /*********************************************************
- *  called when a match starts LiveOn3 
- * 
- * @noreturn		
+ *  Forwards
  *********************************************************/
 forward void OnLiveOn3();
-
-
-/*********************************************************
- *  called when a match reaches half time
- *  includes when in overtime
- * 
- * @noreturn
- *********************************************************/
 forward void OnHalfTime();
-
-
-/*********************************************************
- *  called when a match reaches full time
- *  not called if match is prematurely reset
- * 
- * @noreturn
- *********************************************************/
 forward void OnEndMatch();
-
-
-/*********************************************************
- *  called when a match half is reset
- *  only occurs if match was currently underway
- * 
- * @noreturn
- *********************************************************/
 forward void OnResetHalf();
-
-
-/*********************************************************
- *  called when a match is reset
- *  only occurs if match was currently underway
- * 
- * @noreturn
- *********************************************************/
 forward void OnResetMatch();
-
-
-/*********************************************************
- *  called whenever the server (re)enters warmup:
- *  !cm (!cancelmatch), !fe (!forceend), !nl (!cancelhalf)
- *  or automatically after a match ends
- *
- * @noreturn
- *********************************************************/
 forward void Warmod_OnWarmup();
-
-
-/*********************************************************
- *  called when "Start Listen" is clicked in the menu plugin
- *  (or when Warmod_LaunchWarmup is called)
- * 
- * @noreturn
- *********************************************************/
 forward void Warmod_OnLaunchWarmup();
-
-
-/*********************************************************
- *  called when teams are swapped at half time
- * 
- * @noreturn
- *********************************************************/
 forward void Warmod_OnHalfSwap();
-
-
-/*********************************************************
- *  called when the match LO3 countdown begins
- * 
- * @noreturn
- *********************************************************/
 forward void Warmod_OnLiveStarting();
-
-
-/*********************************************************
- *  called when a match is cancelled via !cm
- * 
- * @noreturn
- *********************************************************/
 forward void Warmod_OnMatchCancelled();
-
-
-/*********************************************************
- *  called whenever the Captains Manager phase changes.
- *  provided by the warmod_manager_captain plugin.
- *
- * @param newStatus	new phase code (0-8)
- * @param oldStatus	previous phase code
- * @noreturn
- *********************************************************/
 forward void Warmod_Captains_OnStatusChange(int newStatus, int oldStatus);
-
-
-/*********************************************************
- *  fired whenever the core marks a player ready/unready
- *  (chat .ready funnel, native pushes)
- *
- * @param client	affected player
- * @param ready		new ready state
- * @noreturn
- *********************************************************/
 forward void Warmod_OnPlayerReady(int client, bool ready);
 
 
 /*********************************************************
- *  enable or disable the ready-up system from another plugin
- *  provided by the warmod core plugin
- *
- * @param enable	true = turn the ready system on
- * @return		true on success, false otherwise
+ *  Natives
  *********************************************************/
 native bool Warmod_SetReadySystem(bool enable);
-
-
-/*********************************************************
- *  true when the core ready system is currently enabled.
- *  Provided by the warmod core plugin; optional native.
- *
- * @return		true = ready system enabled, false = disabled
- *********************************************************/
 native bool Warmod_IsReadySystemEnabled();
-
-
-/*********************************************************
- *  set the ready-up flag of a player in the core ready list
- *  Provided by the warmod core plugin; optional native.
- *
- * @param client    client index (in-game, not a bot)
- * @param ready     true = ready, false = not ready
- * @return          true on success, false on invalid client
- *********************************************************/
 native bool Warmod_SetPlayerReady(int client, bool ready);
-
-
-/*********************************************************
- *  launch warmup: enable the ready system and show the ready panel
- *  provided by the warmod core plugin
- *  used by the menu plugin when "Start Listen" is clicked
- *
- * @noreturn
- *********************************************************/
 native void Warmod_LaunchWarmup();
-
-
-/*********************************************************
- *  apply the full warmup configuration (execs ruleset_warmup.cfg)
- *  and reset match state. Provided by the warmod core plugin.
- *  Used by the menu plugin on "Start Listen".
- *
- * @noreturn
- *********************************************************/
 native void Warmod_ApplyWarmupSettings();
-
-
-/*********************************************************
- *  auto-start second half after 10 seconds at halftime
- *  (skips the ready system). Provided by the warmod core plugin.
- *
- * @noreturn
- *********************************************************/
 native void Warmod_HalfAutoStart();
-
-
-/*********************************************************
- *  start the Live-on-3 countdown from another plugin
- *
- * @noreturn
- *********************************************************/
 native void Warmod_ForceLive();
-
-
-/*********************************************************
- *  cancel the halftime auto-live timer
- *
- * @return      1 if a timer was cancelled, 0 otherwise
- *********************************************************/
 native int Warmod_CancelHalfAutoLive();
-
-
-/*********************************************************
- *  true while the current match is in overtime
- *  Provided by the warmod core plugin; optional native.
- *
- * @return		true in overtime, false otherwise
- *********************************************************/
 native bool Warmod_IsOvertime();
-
-
-/*********************************************************
- *  get the loser team index (2=T, 3=CT, -1=Tie)
- *
- * @return		team index
- *********************************************************/
 native int Warmod_GetLoserTeam();
-
-
-/*********************************************************
- *  current Captains Manager phase code (0-8).
- *  provided by the warmod_manager_captain plugin.
- *
- * @return		phase code
- *********************************************************/
 native int Warmod_GetCaptainStatus();
 
 
 /*********************************************************
- *  get the logstring ("player<userid><authid><team>") for the specified client
- * 
- * @param  client		the client index to get name for
- * @param  String:LogString	the buffer to save the logstring in
- * @param  size			the size of the buffer
- * @return 			client index, or -1 on not connected
+ *  Stocks
  *********************************************************/
+
+/**
+ * Returns true if client index is valid and fully connected in game.
+ */
+stock bool IsValidClient(int client)
+{
+	return (client >= 1 && client <= MaxClients && IsClientInGame(client));
+}
+
+/**
+ * Get the standard logstring ("player<userid><authid><team>")
+ */
 stock int CS_GetLogString(int client, char[] LogString, int size)
 {
-	if (client == 0 || !IsClientInGame(client))
+	if (!IsValidClient(client))
 		return -1;
 
-	char player_name[32];
+	char player_name[MAX_NAME_LENGTH];
 	char authid[32];
-	char team[32];
+	char team[16];
 	
 	GetClientName(client, player_name, sizeof(player_name));
 	GetClientAuthId(client, AuthId_Steam2, authid, sizeof(authid));
 	int userid = GetClientUserId(client);
 	
-	if (GetClientTeam(client) == TERRORIST_TEAM)
+	int clientTeam = GetClientTeam(client);
+	if (clientTeam == TERRORIST_TEAM)
 	{
-		team = "TERRORIST";
+		strcopy(team, sizeof(team), "TERRORIST");
 	}
-	else if (GetClientTeam(client) == COUNTER_TERRORIST_TEAM)
+	else if (clientTeam == COUNTER_TERRORIST_TEAM)
 	{
-		team = "CT";
+		strcopy(team, sizeof(team), "CT");
 	}
-	else if (GetClientTeam(client) == SPECTATOR_TEAM)
+	else if (clientTeam == SPECTATOR_TEAM)
 	{
-		team = "Spectator";
+		strcopy(team, sizeof(team), "Spectator");
+	}
+	else
+	{
+		strcopy(team, sizeof(team), "Unassigned");
 	}
 	
 	Format(LogString, size, "%s<%d><%s><%s>", player_name, userid, authid, team);
-
 	return client;
 }
 
-
-/*********************************************************
- *  get the advanced logstring for the specified client
- * 
- * @param  client		the client index to get name for
- * @param  String:LogString	the buffer to save the logstring in
- * @param  size			the size of the buffer
- * @return 			client index, or -1 on not connected
- *********************************************************/
+/**
+ * Get advanced logstring with coordinates, angles, and health/armor.
+ */
 stock int CS_GetAdvLogString(int client, char[] LogString, int size)
 {
-	if (client == 0 || !IsClientConnected(client))
-	{
+	if (!IsValidClient(client))
 		return -1;
-	}
 	
-	char player_name[32];
+	char player_name[MAX_NAME_LENGTH];
 	char authid[32];
-	char team[32];
+	char team[16];
 	float player_origin[3];
 	float eye_angles[3];
 	
@@ -332,17 +158,22 @@ stock int CS_GetAdvLogString(int client, char[] LogString, int size)
 	GetClientAuthId(client, AuthId_Steam2, authid, sizeof(authid));
 	int userid = GetClientUserId(client);
 	
-	if (GetClientTeam(client) == TERRORIST_TEAM)
+	int clientTeam = GetClientTeam(client);
+	if (clientTeam == TERRORIST_TEAM)
 	{
-		team = "TERRORIST";
+		strcopy(team, sizeof(team), "TERRORIST");
 	}
-	else if (GetClientTeam(client) == COUNTER_TERRORIST_TEAM)
+	else if (clientTeam == COUNTER_TERRORIST_TEAM)
 	{
-		team = "CT";
+		strcopy(team, sizeof(team), "CT");
 	}
-	else if (GetClientTeam(client) == SPECTATOR_TEAM)
+	else if (clientTeam == SPECTATOR_TEAM)
 	{
-		team = "Spectator";
+		strcopy(team, sizeof(team), "Spectator");
+	}
+	else
+	{
+		strcopy(team, sizeof(team), "Unassigned");
 	}
 		
 	GetClientAbsOrigin(client, player_origin);
@@ -358,95 +189,68 @@ stock int CS_GetAdvLogString(int client, char[] LogString, int size)
 	return client;
 }
 
-
-/*********************************************************
- *  get the comma'd string version of an integer
- * 
- * @param  OldMoney		the integer to convert
- * @param  String:NewMoney	the buffer to save the string in
- * @param  size			the size of the buffer
- * @noreturn
- *********************************************************/
+/**
+ * Format money integer with commas safely (e.g., 16000 -> 16,000).
+ */
 stock void IntToMoney(int OldMoney, char[] NewMoney, int size)
 {
-	char Temp[32];
-	char OldMoneyStr[32];
-	int tempChar;
-	int RealLen = 0;
-
+	char OldMoneyStr[16];
 	IntToString(OldMoney, OldMoneyStr, sizeof(OldMoneyStr));
 
-	for (int i = strlen(OldMoneyStr) - 1; i >= 0; i--)
+	int len = strlen(OldMoneyStr);
+	int outIdx = 0;
+
+	for (int i = 0; i < len && outIdx < size - 1; i++)
 	{
-		if (RealLen % 3 == 0 && RealLen != strlen(OldMoneyStr) && i != strlen(OldMoneyStr)-1)
+
+		if (i > 0 && (len - i) % 3 == 0)
 		{
-			tempChar = OldMoneyStr[i];
-			Format(Temp, sizeof(Temp), "%s,%s", tempChar, Temp);
+			NewMoney[outIdx++] = ',';
+			if (outIdx >= size - 1) break;
 		}
-		else
-		{
-			tempChar = OldMoneyStr[i];
-			Format(Temp, sizeof(Temp), "%s%s", tempChar, Temp);
-		}
-		RealLen++;
+		NewMoney[outIdx++] = OldMoneyStr[i];
 	}
-	Format(NewMoney, size, "%s", Temp);
+	NewMoney[outIdx] = '\0';
 }
 
-
-/*********************************************************
- *  get the team index opposite to the specified team
- * 
- * @param  team		team index to get opposite of
- * @return		opposite team index, or false on error
- *********************************************************/
+/**
+ * Get opposite team (T -> CT, CT -> T).
+ */
 stock int GetOtherTeam(int team)
 {
-	if (team == 2)
-	{
-		return 3;
-	}
-	else if (team == 3)
-	{
-		return 2;
-	}
-	else
-	{
-		return 0;
-	}
+	if (team == TERRORIST_TEAM)
+		return COUNTER_TERRORIST_TEAM;
+	else if (team == COUNTER_TERRORIST_TEAM)
+		return TERRORIST_TEAM;
+	
+	return 0;
 }
 
-
-/*********************************************************
- *  swap all players to the opposite team
- * 
- * @noreturn
- *********************************************************/
+/**
+ * Swap all players to opposite team (Causes player death).
+ */
 stock void CS_SwapTeams()
 {
 	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
+		if (IsValidClient(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
 		{
 			ChangeClientTeam(i, GetOtherTeam(GetClientTeam(i)));
 		}
 	}
 }
 
-
-/*********************************************************
- *  swap all players to the opposite team using CS_SwitchTeam (no kill)
- *  so the character-select panel opens naturally
- * 
- * @noreturn
- *********************************************************/
+/**
+ * Swap all players without killing them using CS_SwitchTeam.
+ */
 stock void CS_SwapTeamsChoice()
 {
 	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientInGame(i) && GetClientTeam(i) > 1)
+		if (IsValidClient(i) && GetClientTeam(i) > 1)
 		{
-			if (IsClientSourceTV(i)) continue;
+			if (IsClientSourceTV(i)) 
+				continue;
 
 			int other_team = GetOtherTeam(GetClientTeam(i));
 			CS_SwitchTeam(i, other_team);
@@ -459,18 +263,15 @@ stock void CS_SwapTeamsChoice()
 	}
 }
 
-
-/*********************************************************
- *  returns number of clients currently playing on a team
- * 
- * @return		count
- *********************************************************/
+/**
+ * Return number of real players currently on T or CT.
+ */
 stock int CS_GetPlayingCount()
 {
 	int count = 0;
 	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
+		if (IsValidClient(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
 		{
 			count++;
 		}
@@ -478,15 +279,23 @@ stock int CS_GetPlayingCount()
 	return count;
 }
 
+/**
+ * Equip the specified client with the knife.
+ */
+stock void CS_EquipKnife(int client)
+{
+	if (IsValidClient(client) && IsPlayerAlive(client))
+	{
+		FakeClientCommand(client, "use weapon_knife");
+	}
+}
 
-/*********************************************************
- *  strip all weapons from specified client except the knife
- * 
- * @noreturn
- *********************************************************/
+/**
+ * Strip all weapons except knife (slot 2) and C4 (slot 4).
+ */
 stock bool CS_StripButKnife(int client, bool equip=true)
 {
-	if (!IsClientInGame(client) || GetClientTeam(client) <= 1)
+	if (!IsValidClient(client) || !IsPlayerAlive(client) || GetClientTeam(client) <= 1)
 	{
 		return false;
 	}
@@ -494,14 +303,16 @@ stock bool CS_StripButKnife(int client, bool equip=true)
 	int item_index;
 	for (int i = 0; i < 5; i++)
 	{
+		// Skip knife (2) and bomb (4)
 		if (i == 2 || i == 4)
 		{
 			continue;
 		}
+		
 		while ((item_index = GetPlayerWeaponSlot(client, i)) != -1)
 		{
 			RemovePlayerItem(client, item_index);
-			RemoveEdict(item_index);
+			AcceptEntityInput(item_index, "Kill");
 		}
 	}
 	
@@ -513,18 +324,15 @@ stock bool CS_StripButKnife(int client, bool equip=true)
 	return true;
 }
 
-
-/*********************************************************
- *  return the number of players alive on a given team
- * 
- * @noreturn
- *********************************************************/
+/**
+ * Return number of alive players on a given team.
+ */
 stock int GetNumAlive(int team)
 {
 	int count = 0;
-	for (int i = 1; i < MaxClients; i++)
+	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == team)
+		if (IsValidClient(i) && IsPlayerAlive(i) && GetClientTeam(i) == team)
 		{
 			count++;
 		}
@@ -532,23 +340,9 @@ stock int GetNumAlive(int team)
 	return count;
 }
 
-
-/*********************************************************
- *  Equip the specified client with the knife
- * 
- * @noreturn
- *********************************************************/
-stock void CS_EquipKnife(int client)
-{
-	FakeClientCommand(client, "use weapon_knife");
-}
-
-
-/*********************************************************
- *  Removing filename invalid characters
- * 
- * @noreturn
- *********************************************************/
+/**
+ * Remove filesystem invalid characters.
+ */
 stock void StripFilename(char[] filename, int size)
 {
 	ReplaceString(filename, size, "\\", "");
@@ -564,50 +358,35 @@ stock void StripFilename(char[] filename, int size)
 	ReplaceString(filename, size, " ", "_");
 }
 
-
-/*********************************************************
- *  Converting a string to lowercase
- * 
- * @noreturn
- *********************************************************/
+/**
+ * Convert string to lowercase safely without over-indexing.
+ */
 stock void StringToLower(char[] input, int size)
 {
-	for (int i = 0; i < size; i++)
+	for (int i = 0; i < size && input[i] != '\0'; i++)
 	{
 		input[i] = CharToLower(input[i]);
 	}
 }
 
-
-/*********************************************************
- *  Hide setting an int cvar
- * 
- * @noreturn
- *********************************************************/
+/**
+ * Change integer ConVar silently without notifying players.
+ */
 stock void SetConVarIntHidden(Handle cvar, int value)
 {
-	char cvar_name[64];
-	char value_string[512];
 	int flags = GetConVarFlags(cvar);
 	SetConVarFlags(cvar, flags & ~FCVAR_NOTIFY);
 	SetConVarInt(cvar, value);
-	GetConVarName(cvar, cvar_name, sizeof(cvar_name));
-	IntToString(value, value_string, sizeof(value_string));
 	SetConVarFlags(cvar, flags);
 }
 
-
-/*********************************************************
- *  Hide setting a string cvar
- * 
- * @noreturn
- *********************************************************/
+/**
+ * Change string ConVar silently without notifying players.
+ */
 stock void SetConVarStringHidden(Handle cvar, const char[] value)
 {
-	char cvar_name[64];
 	int flags = GetConVarFlags(cvar);
 	SetConVarFlags(cvar, flags & ~FCVAR_NOTIFY);
 	SetConVarString(cvar, value);
-	GetConVarName(cvar, cvar_name, sizeof(cvar_name));
 	SetConVarFlags(cvar, flags);
 }
