@@ -15,7 +15,7 @@ public Plugin myinfo =
     url         = "https://github.com/kam19m"
 };
 
-#define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 int g_iVotes;
 bool g_bHasVoted[MAXPLAYERS + 1];
