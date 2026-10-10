@@ -10,7 +10,7 @@
 
 /* Chat look */
 
-#define PREFIX       "{lightgreen}[{default}LN{lightgreen}]{default}"
+#define PREFIX       "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 /* player info */
 
