@@ -54,7 +54,7 @@
     }
     "Menu_Usage_Disc"
     {
-        "en"            "{white}Usage: sm_warmix_disc <0|1|2>  (0 = 5v5, 1 = 2v2, 2 = 1v1)"
+        "en"            "{white}Usage: sm_warmix_disc <0|1|2|3|4>  (0 = 1v1, 1 = 2v2, 2 = 3v3, 3 = 5v5, 4 = 6v6)"
     }
     "Menu_Usage_Rounds"
     {
@@ -66,7 +66,7 @@
     }
     "Menu_Invalid_Disc"
     {
-        "en"            "{white}Invalid discipline. Use 0 (5v5), 1 (2v2) or 2 (1v1)."
+        "en"            "{white}Invalid discipline. Use 0 (1v1), 1 (2v2), 2 (3v3), 3 (5v5) or 4 (6v6)."
     }
     "Menu_Invalid_Rounds"
     {
