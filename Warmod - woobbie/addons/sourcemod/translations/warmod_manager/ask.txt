@@ -33,6 +33,11 @@
 	{
 		"en"		"{white}No spectators available."
 	}
+	"Already asking"
+	{
+		"en"	"{white}You already have a pending ask request."
+	}
+
 
 	//--------------------(Menu)-----------------------
 
