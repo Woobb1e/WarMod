@@ -11,7 +11,7 @@
 #pragma newdecls required
 
 #define PLUGIN_VERSION "2.7"
-#define PREFIX "{lightgreen}[{default}LN{lightgreen}]"
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
 #define CAPTAIN_READY_REPROMPT_SECONDS 10
