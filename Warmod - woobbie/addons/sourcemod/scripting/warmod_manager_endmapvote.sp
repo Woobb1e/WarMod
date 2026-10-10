@@ -8,7 +8,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "3.8"
+#define PLUGIN_VERSION "4.0"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 #define NUM_VOTE_MAPS 4
@@ -16,23 +16,21 @@
 ConVar g_cvEndMatchVoteMap;
 ConVar g_cvVoteTime;
 ConVar g_cvShowInfo;
+ConVar g_cvExcludeRecent;
+
+ArrayList g_aRecentMaps;
 
 Menu g_hVoteMenu = null;
-
 char g_sVoteMaps[NUM_VOTE_MAPS][64];
 int g_iMapVotes[NUM_VOTE_MAPS];
 int g_iDontChangeVotes = 0;
 int g_iTotalVoteMaps = 0;
-
 bool g_bHasVoted[MAXPLAYERS + 1];
 int g_iClientVote[MAXPLAYERS + 1];
 bool g_bVoteInProgress = false;
 int g_iVoteTimeRemaining = 0;
 Handle g_hVoteTimer = null;
-
 char g_sWinningMap[64];
-
-
 char g_sNominatedMaps[NUM_VOTE_MAPS][64];
 int g_iNominatorUserID[NUM_VOTE_MAPS];
 int g_iNumNominations = 0;
@@ -50,6 +48,9 @@ public void OnPluginStart()
 {
     g_cvEndMatchVoteMap = CreateConVar("wm_endmatch_votemap", "1", "Start vote for the next map at the end of a match.", FCVAR_NONE, true, 0.0, true, 1.0);
     g_cvVoteTime        = CreateConVar("wm_endmatch_vote_time", "45", "Time in seconds for map vote countdown.", FCVAR_NONE, true, 5.0, true, 90.0);
+    g_cvExcludeRecent   = CreateConVar("wm_endmatch_exclude_recent", "3", "Number of recently played maps to exclude from the vote.", FCVAR_NONE, true, 0.0);
+    
+    g_aRecentMaps = new ArrayList(ByteCountToCells(64));
 
     RegConsoleCmd("warmod_nominate", Command_Nominate, "Nominate a map");
     RegConsoleCmd("warmod_nomlist", Command_Nomlist, "View nominated maps");
@@ -83,6 +84,19 @@ public void OnMapStart()
 {
     g_bVoteInProgress = false;
     ResetVoteData();
+    
+    char currentMap[64];
+    GetCurrentMap(currentMap, sizeof(currentMap));
+    
+    int idx = g_aRecentMaps.FindString(currentMap);
+    if (idx != -1) g_aRecentMaps.Erase(idx);
+    
+    g_aRecentMaps.PushString(currentMap);
+    
+    while (g_aRecentMaps.Length > g_cvExcludeRecent.IntValue)
+    {
+        g_aRecentMaps.Erase(0);
+    }
 }
 
 public void OnEndMatch()
@@ -156,30 +170,49 @@ void StartStandaloneMapVote()
     }
 
 
+    int neededMaps = NUM_VOTE_MAPS - g_iTotalVoteMaps;
+    bool canExcludeRecent = (rawList.Length - g_aRecentMaps.Length) >= neededMaps;
+
     for (int i = 0; i < rawList.Length && g_iTotalVoteMaps < NUM_VOTE_MAPS; i++)
     {
         char mapName[64];
         rawList.GetString(i, mapName, sizeof(mapName));
 
-        if (!StrEqual(mapName, currentMap, false))
-        {
+        if (StrEqual(mapName, currentMap, false))
+            continue;
 
-            bool alreadyIn = false;
-            for (int j = 0; j < g_iTotalVoteMaps; j++)
+        bool isRecent = false;
+        if (canExcludeRecent)
+        {
+            for (int r = 0; r < g_aRecentMaps.Length; r++)
             {
-                if (StrEqual(mapName, g_sVoteMaps[j], false))
+                char recentMap[64];
+                g_aRecentMaps.GetString(r, recentMap, sizeof(recentMap));
+                if (StrEqual(mapName, recentMap, false))
                 {
-                    alreadyIn = true;
+                    isRecent = true;
                     break;
                 }
             }
+        }
+        
+        if (isRecent) continue;
 
-            if (!alreadyIn)
+        bool alreadyIn = false;
+        for (int j = 0; j < g_iTotalVoteMaps; j++)
+        {
+            if (StrEqual(mapName, g_sVoteMaps[j], false))
             {
-                strcopy(g_sVoteMaps[g_iTotalVoteMaps], sizeof(g_sVoteMaps[]), mapName);
-                g_iMapVotes[g_iTotalVoteMaps] = 0;
-                g_iTotalVoteMaps++;
+                alreadyIn = true;
+                break;
             }
+        }
+
+        if (!alreadyIn)
+        {
+            strcopy(g_sVoteMaps[g_iTotalVoteMaps], sizeof(g_sVoteMaps[]), mapName);
+            g_iMapVotes[g_iTotalVoteMaps] = 0;
+            g_iTotalVoteMaps++;
         }
     }
 
@@ -233,6 +266,13 @@ public Action Timer_VoteCountdown(Handle timer)
         return Plugin_Stop;
     }
 
+    if (CheckAllPlayersVoted())
+    {
+        g_hVoteTimer = null;
+        FinishMapVote();
+        return Plugin_Stop;
+    }
+
     g_iVoteTimeRemaining--;
 
     if (g_iVoteTimeRemaining <= 0)
@@ -243,6 +283,33 @@ public Action Timer_VoteCountdown(Handle timer)
     }
 
     return Plugin_Continue;
+}
+
+bool CheckAllPlayersVoted()
+{
+    if (!g_bVoteInProgress) return false;
+    
+    int totalPlayers = 0;
+    int votedPlayers = 0;
+    
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i))
+        {
+            totalPlayers++;
+            if (g_bHasVoted[i])
+            {
+                votedPlayers++;
+            }
+        }
+    }
+    
+    if (totalPlayers > 0 && votedPlayers >= totalPlayers)
+    {
+        return true;
+    }
+    
+    return false;
 }
 
 public int Handler_MapVote(Menu menu, MenuAction action, int param1, int param2)
@@ -278,6 +345,15 @@ public int Handler_MapVote(Menu menu, MenuAction action, int param1, int param2)
                 CPrintToChatAll("%s Player {green}%N {white}voted for: {lightgreen}%s", PREFIX, client, display);
             }
 
+            if (CheckAllPlayersVoted())
+            {
+                if (g_hVoteTimer != null)
+                {
+                    delete g_hVoteTimer;
+                    g_hVoteTimer = null;
+                }
+                FinishMapVote();
+            }
         }
     }
     else if (action == MenuAction_Cancel)
@@ -501,6 +577,18 @@ public Action Command_Nominate(int client, int args)
 
         if (StrEqual(mapName, currentMap, false)) continue;
 
+        bool isRecent = false;
+        for (int r = 0; r < g_aRecentMaps.Length; r++)
+        {
+            char recentMap[64];
+            g_aRecentMaps.GetString(r, recentMap, sizeof(recentMap));
+            if (StrEqual(mapName, recentMap, false))
+            {
+                isRecent = true;
+                break;
+            }
+        }
+
         bool alreadyNominated = false;
         for (int j = 0; j < g_iNumNominations; j++)
         {
@@ -511,7 +599,13 @@ public Action Command_Nominate(int client, int args)
             }
         }
         
-        if (alreadyNominated)
+        if (isRecent)
+        {
+            char display[128];
+            Format(display, sizeof(display), "%s [Recently Played]", mapName);
+            nomMenu.AddItem(mapName, display, ITEMDRAW_DISABLED);
+        }
+        else if (alreadyNominated)
         {
             char display[128];
             Format(display, sizeof(display), "%s [Nominated]", mapName);
