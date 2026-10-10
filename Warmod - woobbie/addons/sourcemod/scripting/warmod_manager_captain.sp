@@ -291,7 +291,7 @@ public void OnClientDisconnect(int client)
         if (g_iWinner == client || g_iLoser == client)
         {
             Captains_ResetState();
-            OnClientPutInServer(0);
+            Captains_ScheduleActivationCheck();
             return;
         }
     }
@@ -665,15 +665,24 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         
     int client = GetClientOfUserId(event.GetInt("userid"));
     int attacker = GetClientOfUserId(event.GetInt("attacker"));
-    
-    if (attacker > 0 && attacker != client && g_iWinner == 0 && g_iCaptainT != g_iCaptainCT)
-    {
-        g_iWinner = attacker;
-        g_iLoser = client;
 
-        SetCaptainStatus(CAPTAIN_STATUS_DRAFTING);
-        DisplayPlayersToClient(g_iWinner);
-    }
+    if (g_iWinner != 0 || g_iCaptainT == 0 || g_iCaptainCT == 0 || g_iCaptainT == g_iCaptainCT)
+        return;
+
+    if (client <= 0 || (client != g_iCaptainT && client != g_iCaptainCT))
+        return;
+
+    int opponent = (client == g_iCaptainT) ? g_iCaptainCT : g_iCaptainT;
+
+    if (attacker > 0 && attacker != client && (attacker == g_iCaptainT || attacker == g_iCaptainCT))
+        g_iWinner = attacker;
+    else
+        g_iWinner = opponent;
+
+    g_iLoser = client;
+
+    SetCaptainStatus(CAPTAIN_STATUS_DRAFTING);
+    DisplayPlayersToClient(g_iWinner);
 }
 
 void StripAndGiveKnife(int client)
@@ -709,7 +718,7 @@ public Action Timer_ForceMoneyZero(Handle timer, int userid)
 {
     int client = GetClientOfUserId(userid);
     if (client > 0 && IsClientInGame(client)) SetEntProp(client, Prop_Send, "m_iAccount", 0);
-    return Plugin_Handled;
+    return Plugin_Stop;
 }
 
 void DisplayPlayersToClient(int client)
@@ -781,7 +790,7 @@ public Action Timer_ReopenMenu(Handle timer, any userid)
 
 void Captains_ResumePicking()
 {
-    if (g_hReadyTimer != null) { KillTimer(g_hReadyTimer); g_hReadyTimer = null; }
+    if (g_hReadyTimer != null) { delete g_hReadyTimer; g_hReadyTimer = null; }
     
     g_bCaptainsChosen = false;
     g_bCaptainsModeActive = true;
@@ -849,7 +858,7 @@ void Captains_CheckTeams(int chooser, int target)
         looser_count++;
         
         if (looser_count < winner_count) DisplayPlayersToClient(g_iLoser);
-        DisplayPlayersToClient(g_iWinner);
+        else DisplayPlayersToClient(g_iWinner);
     }
 }
 
