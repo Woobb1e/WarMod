@@ -53,10 +53,6 @@ public void OnClientDisconnect(int client)
         {
             g_iReplaceTarget[i] = 0;
         }
-        if (GetClientUserId(i) == GetClientUserId(client))
-        {
-            g_iReplaceTarget[i] = 0;
-        }
     }
 }
 
