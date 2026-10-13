@@ -1,4 +1,4 @@
-# WarMod & WarMod Manager `1.9.0`
+# WarMod & WarMod Manager `1.9.2`
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
@@ -23,6 +23,8 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |-- warmod_manager/
     |   |   |   |-- menu_settings.cfg
     |   |   |   |-- Cpositions.txt
+    |   |   |   |-- advert_match.txt
+    |   |   |   |-- advert_warmup.txt
     |   |   |   |
     |   |-- scripting/
     |   |   |-- warmod.sp
@@ -33,7 +35,8 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |-- warmod_manager_captain.sp 
     |   |   |-- warmod_manager_ask.sp 
     |   |   |-- warmod_manager_endmapvote.sp
-    |   |   |---warmod_manager_votestop.sp 
+    |   |   |---warmod_manager_votestop.sp
+    |   |   |---warmod_manager_advert.sp
     |   |   |-- include/warmod.inc
     |   |   | 
     |   |-- translations/
@@ -211,6 +214,8 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_replace_allow_ask` | `1` | Allow to replace Spectator |
 | `wm_endmatch_votemap` | `1` | vote for the next map at the end of a match |
 | `wm_endmatch_vote_time` | `45` | End Vote Timer | 
+| `wm_spawn_protection` | `5` | Warmup Spawn Protection Seconds and 0 Disable| 
+
 
 ### Files & Internal
 
