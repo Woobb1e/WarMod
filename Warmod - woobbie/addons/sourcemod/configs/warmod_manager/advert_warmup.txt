@@ -1,0 +1,7 @@
+"Advertisements"
+{
+	"1"
+	{
+		"text"		"{green}★ === {teamcolor}[ LA.NOIRE ] {green}=== ★\n{green}► {white}Welcome to Warmup! Server IP: {teamcolor}149.202.43.243:27015"
+	}
+}
