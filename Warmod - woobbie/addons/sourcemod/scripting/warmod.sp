@@ -2,6 +2,7 @@
 #include <sourcemod>
 #include <sdktools>
 #include <cstrike>
+#include <sdkhooks>
 #include <warmod>
 #undef REQUIRE_PLUGIN
 #include <adminmenu>
@@ -17,6 +18,8 @@
 new g_player_list[MAXPLAYERS + 1];
 new bool:g_cancel_list[MAXPLAYERS + 1];
 new String:user_damage[MAXPLAYERS + 1][DMG_MSG_SIZE];
+new bool:g_bSpawnProtected[MAXPLAYERS + 1];
+new Handle:g_hSpawnProtectionTimer[MAXPLAYERS + 1] = {INVALID_HANDLE, ...};
 
 new g_scores[2][2];
 new g_scores_overtime[2][256][2];
@@ -129,6 +132,7 @@ new Handle:g_h_body_remove = INVALID_HANDLE;
 new Handle:g_h_deathcam_remove = INVALID_HANDLE;
 new Handle:g_h_deathcam_delay = INVALID_HANDLE;
 new Handle:g_h_warmup_respawn = INVALID_HANDLE;
+new Handle:g_h_spawn_protection = INVALID_HANDLE;
 new Handle:g_h_modifiers = INVALID_HANDLE;
 new Handle:g_h_status = INVALID_HANDLE;
 new Handle:g_h_upload_results = INVALID_HANDLE;
@@ -359,6 +363,7 @@ public OnPluginStart()
 	g_h_deathcam_remove = CreateConVar("wm_remove_deathcam", "1", "Enable or disable the switching of views after wm_remove_deathcam_delay seconds of time after death");
 	g_h_deathcam_delay = CreateConVar("wm_remove_deathcam_delay", "1.4", "The ammount of time to wait before switching a players view after death", 0, true, 1.4);
 	g_h_warmup_respawn = CreateConVar("wm_warmup_respawn", "1", "Enable or disable the respawning of players in warmup");
+	g_h_spawn_protection = CreateConVar("wm_spawn_protection", "5", "Sets warmup respawn spawn protection duration in seconds (0 = disabled)", 0, true, 0.0);
 	g_h_modifiers = CreateConVar("wm_modifiers", "1", "Enable or disable slight game modifiers (green RCON + short team_say)");
 	g_h_status = CreateConVar("wm_status", "0", "WarMod automatically updates this value to the corresponding match status code", FCVAR_NOTIFY);
 	g_h_upload_results = CreateConVar("wm_upload_results", "0", "Enable or disable the uploading of match results via MySQL");
@@ -383,6 +388,8 @@ public OnPluginStart()
 	HookConVarChange(g_h_ready_system, OnReadySystemChange);
 	HookConVarChange(g_h_t, OnTChange);
 	HookConVarChange(g_h_ct, OnCTChange);
+	HookConVarChange(g_h_spawn_protection, OnSpawnProtectionChange);
+	HookConVarChange(g_h_warmup_respawn, OnWarmupRespawnChange);
 
 	HookUserMessage(GetUserMessageId("HintText"), MessageHandler, true);
 	HookUserMessage(GetUserMessageId("SendAudio"), MessageHandler, true);
@@ -427,6 +434,15 @@ public OnPluginStart()
 
 	CreateTimer(15.0, CheckNames, 0, TIMER_REPEAT);
 
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		g_bSpawnProtected[i] = false;
+		g_hSpawnProtectionTimer[i] = INVALID_HANDLE;
+		if (IsClientInGame(i))
+		{
+			SDKHook(i, SDKHook_OnTakeDamage, Hook_OnTakeDamage);
+		}
+	}
 }
 
 /* OnMapStart */
@@ -476,6 +492,14 @@ public OnMapEnd()
 	g_cleaner_timer = INVALID_HANDLE;
 	g_h_hud_timer = INVALID_HANDLE;
 	g_stats_trace_timer = INVALID_HANDLE;
+	RemoveAllSpawnProtection();
+}
+
+/* OnPluginEnd */
+
+public OnPluginEnd()
+{
+	RemoveAllSpawnProtection();
 }
 
 /* OnLibraryRemoved */
@@ -522,12 +546,16 @@ public OnClientPutInServer(client)
 	user_damage[client][0] = '\0';
 	g_player_list[client] = PLAYER_DISC;
 	g_cancel_list[client] = false;
+	g_bSpawnProtected[client] = false;
+	g_hSpawnProtectionTimer[client] = INVALID_HANDLE;
+	SDKHook(client, SDKHook_OnTakeDamage, Hook_OnTakeDamage);
 }
 
 /* OnClientDisconnect */
 
 public OnClientDisconnect(client)
 {
+	RemoveSpawnProtection(client);
 	g_player_list[client] = PLAYER_DISC;
 	g_cancel_list[client] = false;
 	user_damage[client][0] = '\0';
@@ -597,6 +625,7 @@ ResetMatch(bool:silent)
 	g_match = false;
 	g_live = false;
 	g_first_half = true;
+	RemoveAllSpawnProtection();
 
 	if (g_hCountdownTimer != INVALID_HANDLE)
 	{
@@ -1503,7 +1532,11 @@ ResetSwitchCameraTimers(bool:killTimer=true)
 
 public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 {
-	if (!g_live && !g_t_knife)
+	if (g_live || g_t_knife)
+	{
+		RemoveAllSpawnProtection();
+	}
+	else
 	{
 		SyncScoreboard();
 	}
@@ -1877,10 +1910,15 @@ public Event_Player_Spawn(Handle:event, const String:name[], bool:dontBroadcast)
 {
 	new client = GetClientOfUserId(GetEventInt(event, "userid"));
 
-	if (g_live) return;
+	if (g_live || g_t_knife)
+	{
+		RemoveSpawnProtection(client);
+		return;
+	}
 
-	if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client)) return;
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client)) return;
 
+	GiveSpawnProtection(client);
 }
 
 /* Timer_StripC4 */
@@ -1969,6 +2007,10 @@ public Event_Player_Hurt(Handle:event, const String:name[], bool:dontBroadcast)
 public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 {
 	new dead = GetClientOfUserId(GetEventInt(event, "userid"));
+	if (dead > 0 && dead <= MaxClients)
+	{
+		RemoveSpawnProtection(dead);
+	}
 	new bool:victim_waiting = (dead > 0 && IsClientInGame(dead) && !IsPlayerAlive(dead)
 		&& HasEntProp(dead, Prop_Send, "m_iClass") && GetEntProp(dead, Prop_Send, "m_iClass") == 0);
 
@@ -3255,6 +3297,7 @@ CheckReady()
 
 LiveOn3(bool:e_war)
 {
+	RemoveAllSpawnProtection();
 	if (g_h_half_wait_timer != INVALID_HANDLE)
 	{
 		KillTimer(g_h_half_wait_timer);
@@ -3273,6 +3316,7 @@ LiveOn3(bool:e_war)
 
 ExecuteLiveOn3(bool:e_war)
 {
+	RemoveAllSpawnProtection();
 	ServerCommand("sv_alltalk 0");
 	ToggleBombSites(true);
 
@@ -3501,6 +3545,7 @@ public Action:KnifeOn3(client, args)
 	}
 
 	g_t_knife = true;
+	RemoveAllSpawnProtection();
 	g_t_score = false;
 	ReadyChangeAll(false);
 	SetAllCancelled(false);
@@ -5430,6 +5475,7 @@ public Action:Timer_WarmupRespawn(Handle:timer, any:userid)
 	{
 		CS_RespawnPlayer(client);
 		CreateTimer(0.3, Timer_SafeStrip, client, TIMER_FLAG_NO_MAPCHANGE);
+		GiveSpawnProtection(client);
 	}
 	return Plugin_Stop;
 }
@@ -5989,6 +6035,7 @@ stock ApplyWarmupSettings(bool:restart)
     g_match = false;
     g_t_knife = false;
     g_t_had_knife = false;
+    RemoveAllSpawnProtection();
 
     g_first_half = true;
     ResetMatchScores();
@@ -6635,6 +6682,7 @@ public Action:Timer_FireLO3Forward(Handle:timer)
 public Action:Timer_RestoreAllScores(Handle:timer)
 {
 	g_live = true;
+	RemoveAllSpawnProtection();
 
 	if (g_should_restore_player_scores)
 	{
@@ -6728,5 +6776,136 @@ public Action:Timer_HalfWaitChosen(Handle:timer)
 		return Plugin_Stop;
 	}
 
+	return Plugin_Continue;
+}
+
+/* Spawn Protection */
+
+public OnSpawnProtectionChange(Handle:cvar, const String:oldVal[], const String:newVal[])
+{
+	if (StringToFloat(newVal) <= 0.0)
+	{
+		RemoveAllSpawnProtection();
+	}
+}
+
+public OnWarmupRespawnChange(Handle:cvar, const String:oldVal[], const String:newVal[])
+{
+	if (StringToInt(newVal) == 0)
+	{
+		RemoveAllSpawnProtection();
+	}
+}
+
+stock GiveSpawnProtection(client)
+{
+	if (g_live || g_t_knife)
+	{
+		return;
+	}
+
+	if (g_h_warmup_respawn == INVALID_HANDLE || !GetConVarBool(g_h_warmup_respawn))
+	{
+		return;
+	}
+
+	if (g_h_spawn_protection == INVALID_HANDLE)
+	{
+		return;
+	}
+
+	new Float:duration = GetConVarFloat(g_h_spawn_protection);
+	if (duration <= 0.0)
+	{
+		return;
+	}
+
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client) || !IsPlayerAlive(client))
+	{
+		return;
+	}
+
+	new team = GetClientTeam(client);
+	if (team != 2 && team != 3)
+	{
+		return;
+	}
+
+	if (g_hSpawnProtectionTimer[client] != INVALID_HANDLE)
+	{
+		KillTimer(g_hSpawnProtectionTimer[client]);
+		g_hSpawnProtectionTimer[client] = INVALID_HANDLE;
+	}
+
+	g_bSpawnProtected[client] = true;
+	SetEntProp(client, Prop_Data, "m_takedamage", 0, 1);
+	if (HasEntProp(client, Prop_Send, "m_takedamage"))
+	{
+		SetEntProp(client, Prop_Send, "m_takedamage", 0);
+	}
+	SetEntityRenderMode(client, RENDER_TRANSCOLOR);
+	SetEntityRenderColor(client, 0, 0, 0, 180);
+
+	g_hSpawnProtectionTimer[client] = CreateTimer(duration, Timer_EndSpawnProtection, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action:Timer_EndSpawnProtection(Handle:timer, any:userid)
+{
+	new client = GetClientOfUserId(userid);
+	if (client > 0 && client <= MaxClients)
+	{
+		g_hSpawnProtectionTimer[client] = INVALID_HANDLE;
+		RemoveSpawnProtection(client);
+	}
+	return Plugin_Stop;
+}
+
+stock RemoveSpawnProtection(client)
+{
+	if (client <= 0 || client > MaxClients)
+	{
+		return;
+	}
+
+	if (g_hSpawnProtectionTimer[client] != INVALID_HANDLE)
+	{
+		KillTimer(g_hSpawnProtectionTimer[client]);
+		g_hSpawnProtectionTimer[client] = INVALID_HANDLE;
+	}
+
+	if (g_bSpawnProtected[client])
+	{
+		g_bSpawnProtected[client] = false;
+		if (IsClientInGame(client))
+		{
+			SetEntityRenderMode(client, RENDER_NORMAL);
+			SetEntityRenderColor(client, 255, 255, 255, 255);
+			if (IsPlayerAlive(client))
+			{
+				SetEntProp(client, Prop_Data, "m_takedamage", 2, 1);
+				if (HasEntProp(client, Prop_Send, "m_takedamage"))
+				{
+					SetEntProp(client, Prop_Send, "m_takedamage", 2);
+				}
+			}
+		}
+	}
+}
+
+stock RemoveAllSpawnProtection()
+{
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		RemoveSpawnProtection(i);
+	}
+}
+
+public Action:Hook_OnTakeDamage(victim, &attacker, &inflictor, &Float:damage, &damagetype)
+{
+	if (victim > 0 && victim <= MaxClients && !g_live && !g_t_knife && g_bSpawnProtected[victim])
+	{
+		damage = 0.0;
+		return Plugin_Handled;
+	}
 	return Plugin_Continue;
 }
