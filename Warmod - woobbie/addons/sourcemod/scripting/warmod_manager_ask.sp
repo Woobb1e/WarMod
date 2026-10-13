@@ -16,13 +16,14 @@ public Plugin myinfo =
     name = "WarMod Manager - Ask System",
     author = "insta: @kam.mouh",
     description = "Allows a player to ask a spectator to replace them.",
-    version = "1.3",
+    version = "1.5",
     url = "https://github.com/kam19m"
 };
 
 ConVar g_cvAllowAsk;
 ConVar g_cvAskCommand;
 int g_iReplaceTarget[MAXPLAYERS + 1];
+int g_iClientUserId[MAXPLAYERS + 1];
 bool g_bIsMatchLive = false;
 
 public void OnPluginStart()
@@ -35,6 +36,14 @@ public void OnPluginStart()
 
     AddCommandListener(Command_Say, "say");
     AddCommandListener(Command_Say, "say_team");
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientConnected(i))
+        {
+            g_iClientUserId[i] = GetClientUserId(i);
+        }
+    }
 }
 
 public int OnLiveOn3() { g_bIsMatchLive = true; return 0; }
@@ -43,15 +52,36 @@ public int OnEndMatch() { g_bIsMatchLive = false; return 0; }
 public int Warmod_OnWarmup() { g_bIsMatchLive = false; return 0; }
 public int Warmod_OnMatchCancelled() { g_bIsMatchLive = false; return 0; }
 
+public void OnClientConnected(int client)
+{
+    g_iClientUserId[client] = GetClientUserId(client);
+}
+
+public void OnClientPutInServer(int client)
+{
+    g_iClientUserId[client] = GetClientUserId(client);
+}
+
 public void OnClientDisconnect(int client)
 {
     g_iReplaceTarget[client] = 0;
     
-    for (int i = 1; i <= MaxClients; i++)
+    int userId = g_iClientUserId[client];
+    g_iClientUserId[client] = 0;
+
+    if (userId == 0 && IsClientConnected(client))
     {
-        if (g_iReplaceTarget[i] == GetClientUserId(client))
+        userId = GetClientUserId(client);
+    }
+
+    if (userId > 0)
+    {
+        for (int i = 1; i <= MaxClients; i++)
         {
-            g_iReplaceTarget[i] = 0;
+            if (g_iReplaceTarget[i] == userId)
+            {
+                g_iReplaceTarget[i] = 0;
+            }
         }
     }
 }
@@ -107,12 +137,36 @@ void AttemptAsk(int client)
             return;
         }
     }
+
+    int spectators = 0;
+    int availableSpectators = 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i != client && IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) <= 1)
+        {
+            spectators++;
+            if (g_iReplaceTarget[i] == 0)
+            {
+                availableSpectators++;
+            }
+        }
+    }
+
+    if (spectators == 0)
+    {
+        WM_CPrintToChat(client, "%t", "No spectators available");
+        return;
+    }
+
     Menu menu = new Menu(Handler_AskMenu);
     menu.SetTitle("%T\n ", "SelectSpectator", client);
 
-    char name[64], id[12];
-    int spectators = 0;
+    char sendAll[64];
+    Format(sendAll, sizeof(sendAll), "%T", "Send to all", client);
+    menu.AddItem("all", sendAll, (availableSpectators > 0) ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 
+    char name[64], id[12];
     for (int i = 1; i <= MaxClients; i++)
     {
         if (i != client && IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) <= 1)
@@ -131,15 +185,7 @@ void AttemptAsk(int client)
             {
                 menu.AddItem(id, name);
             }
-            spectators++;
         }
-    }
-
-    if (spectators == 0)
-    {
-        delete menu;
-        WM_CPrintToChat(client, "%t", "No spectators available");
-        return;
     }
 
     menu.Display(client, MENU_TIME_FOREVER);
@@ -149,9 +195,33 @@ public int Handler_AskMenu(Menu menu, MenuAction action, int param1, int param2)
 {
     if (action == MenuAction_Select)
     {
-        char userid_str[12];
-        menu.GetItem(param2, userid_str, sizeof(userid_str));
-        int target = GetClientOfUserId(StringToInt(userid_str));
+        char info[12];
+        menu.GetItem(param2, info, sizeof(info));
+
+        if (StrEqual(info, "all"))
+        {
+            int askedCount = 0;
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (i != param1 && IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) <= 1 && g_iReplaceTarget[i] == 0)
+                {
+                    SendAskPanel(i, param1, false);
+                    askedCount++;
+                }
+            }
+
+            if (askedCount > 0)
+            {
+                WM_CPrintToChat(param1, "%t", "Asked all");
+            }
+            else
+            {
+                WM_CPrintToChat(param1, "%t", "No spectators available");
+            }
+            return 0;
+        }
+
+        int target = GetClientOfUserId(StringToInt(info));
 
         if (target == 0 || !IsClientInGame(target))
         {
@@ -169,10 +239,13 @@ public int Handler_AskMenu(Menu menu, MenuAction action, int param1, int param2)
     return 0;
 }
 
-void SendAskPanel(int spectator, int asker)
+void SendAskPanel(int spectator, int asker, bool printChat = true)
 {
     g_iReplaceTarget[spectator] = GetClientUserId(asker);
-    WM_CPrintToChat(asker, "%t", "Asked", spectator);
+    if (printChat)
+    {
+        WM_CPrintToChat(asker, "%t", "Asked", spectator);
+    }
 
     Panel panel = new Panel();
     char buffer[128];
@@ -238,6 +311,15 @@ public int Handler_AskPanel(Menu menu, MenuAction action, int param1, int param2
 
 void ReplacePlayers(int asker, int spectator)
 {
+    int askerUserId = GetClientUserId(asker);
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (g_iReplaceTarget[i] == askerUserId)
+        {
+            g_iReplaceTarget[i] = 0;
+        }
+    }
+
     int team = GetClientTeam(asker);
     int frags = GetClientFrags(asker);
     int deaths = GetClientDeaths(asker);
@@ -255,22 +337,46 @@ void ReplacePlayers(int asker, int spectator)
         }
     }
     CS_SwitchTeam(spectator, team);
-    SetEntProp(spectator, Prop_Send, "m_iClass", playerClass);
-    SetEntProp(spectator, Prop_Data, "m_iFrags", frags);
-    SetEntProp(spectator, Prop_Data, "m_iDeaths", deaths);
-    int playerManager = FindEntityByClassname(-1, "cs_player_manager");
-    if (playerManager != -1)
+    if (HasEntProp(spectator, Prop_Send, "m_iClass"))
     {
-        SetEntProp(playerManager, Prop_Send, "m_iFrags", frags, _, spectator);
-        SetEntProp(playerManager, Prop_Send, "m_iDeaths", deaths, _, spectator);
+        SetEntProp(spectator, Prop_Send, "m_iClass", playerClass);
     }
-    SetEntProp(spectator, Prop_Send, "m_iAccount", money);
+    if (HasEntProp(spectator, Prop_Data, "m_iFrags"))
+    {
+        SetEntProp(spectator, Prop_Data, "m_iFrags", frags);
+    }
+    if (HasEntProp(spectator, Prop_Data, "m_iDeaths"))
+    {
+        SetEntProp(spectator, Prop_Data, "m_iDeaths", deaths);
+    }
+
+    int playerManager = FindEntityByClassname(-1, "cs_player_manager");
+    if (playerManager != -1 && IsValidEntity(playerManager))
+    {
+        if (HasEntProp(playerManager, Prop_Send, "m_iFrags"))
+        {
+            SetEntProp(playerManager, Prop_Send, "m_iFrags", frags, _, spectator);
+        }
+        else if (HasEntProp(playerManager, Prop_Send, "m_iKills"))
+        {
+            SetEntProp(playerManager, Prop_Send, "m_iKills", frags, _, spectator);
+        }
+
+        if (HasEntProp(playerManager, Prop_Send, "m_iDeaths"))
+        {
+            SetEntProp(playerManager, Prop_Send, "m_iDeaths", deaths, _, spectator);
+        }
+    }
+    if (HasEntProp(spectator, Prop_Send, "m_iAccount"))
+    {
+        SetEntProp(spectator, Prop_Send, "m_iAccount", money);
+    }
 
     if (IsPlayerAlive(asker))
     {
         int health = GetClientHealth(asker);
         int armor = GetClientArmor(asker);
-        bool hasHelmet = GetEntProp(asker, Prop_Send, "m_bHasHelmet") != 0;
+        bool hasHelmet = HasEntProp(asker, Prop_Send, "m_bHasHelmet") && GetEntProp(asker, Prop_Send, "m_bHasHelmet") != 0;
 
         float vecPos[3], vecAng[3], vecVeloc[3];
         GetClientAbsOrigin(asker, vecPos);
@@ -280,11 +386,20 @@ void ReplacePlayers(int asker, int spectator)
         CS_RespawnPlayer(spectator);
 
         SetEntityHealth(spectator, health);
-        SetEntProp(spectator, Prop_Send, "m_ArmorValue", armor);
-        SetEntProp(spectator, Prop_Send, "m_bHasHelmet", hasHelmet ? 1 : 0);
-        if (GetClientTeam(asker) == CS_TEAM_CT && GetEntProp(asker, Prop_Send, "m_bHasDefuser") != 0)
+        if (HasEntProp(spectator, Prop_Send, "m_ArmorValue"))
         {
-            SetEntProp(spectator, Prop_Send, "m_bHasDefuser", 1);
+            SetEntProp(spectator, Prop_Send, "m_ArmorValue", armor);
+        }
+        if (HasEntProp(spectator, Prop_Send, "m_bHasHelmet"))
+        {
+            SetEntProp(spectator, Prop_Send, "m_bHasHelmet", hasHelmet ? 1 : 0);
+        }
+        if (GetClientTeam(asker) == CS_TEAM_CT && HasEntProp(asker, Prop_Send, "m_bHasDefuser") && GetEntProp(asker, Prop_Send, "m_bHasDefuser") != 0)
+        {
+            if (HasEntProp(spectator, Prop_Send, "m_bHasDefuser"))
+            {
+                SetEntProp(spectator, Prop_Send, "m_bHasDefuser", 1);
+            }
         }
         TeleportEntity(spectator, vecPos, vecAng, vecVeloc);
 
