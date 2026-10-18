@@ -7,7 +7,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION  "1.3.6"
+#define PLUGIN_VERSION  "1.3.7"
 #define MODE_WARMOD     0
 #define MODE_MIX        1
 #define DISC_1V1        0
@@ -93,7 +93,7 @@ public void Warmod_OnWarmup() {
     apply_menu_settings();
     RequestReassert(1.5);
 
-    if (can_control_warmod())
+    if (g_iMode == MODE_WARMOD && can_control_warmod())
     {
         if (core_ready_mode() >= 0)
         {
@@ -356,6 +356,16 @@ void apply_menu_settings() {
         g_cvMatchConfig.GetString(sCurrent, sizeof(sCurrent));
         if (!StrEqual(sCurrent, sMatchConfig, false)) {
             g_cvMatchConfig.SetString(sMatchConfig);
+        }
+    }
+
+    ConVar cvCaptains = FindConVar("wm_captains_enable");
+    if (cvCaptains != null)
+    {
+        int targetCap = (g_iMode == MODE_MIX) ? 1 : 0;
+        if (cvCaptains.IntValue != targetCap)
+        {
+            cvCaptains.IntValue = targetCap;
         }
     }
 }
