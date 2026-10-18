@@ -88,6 +88,43 @@ public void OnClientDisconnect(int client)
 	{
 		g_bWaitingForClass[client] = false;
 	}
+	CreateTimer(0.2, Timer_CheckMissingPlayerForSpecs, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_CheckMissingPlayerForSpecs(Handle timer)
+{
+	if (!HelperEnabled()) return Plugin_Stop;
+
+	int capStatus = (g_cvCapStatus != null) ? g_cvCapStatus.IntValue : 0;
+	// Only prompt spectators during an active match or post-draft ready/knife/halftime phases
+	if (!g_bMatchLive && capStatus < 5)
+	{
+		return Plugin_Stop;
+	}
+
+	int maxPerTeam = GetMaxPlayersPerTeam();
+	if (maxPerTeam <= 0) return Plugin_Stop;
+
+	int countT  = GetRealTeamCount(CS_TEAM_T);
+	int countCT = GetRealTeamCount(CS_TEAM_CT);
+
+	if (countT >= maxPerTeam && countCT >= maxPerTeam)
+	{
+		return Plugin_Stop;
+	}
+
+	// Pick the team that needs a player (if 5v4, pick the team with 4)
+	int neededTeam = (countCT < countT) ? CS_TEAM_CT : CS_TEAM_T;
+
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		if (IsClientInGame(i) && !IsFakeClient(i) && !IsClientSourceTV(i) && GetClientTeam(i) <= 1)
+		{
+			// Open the CT or T class VGUI panel directly for the spectator
+			DisplayClassMenuSafe(i, neededTeam);
+		}
+	}
+	return Plugin_Stop;
 }
 
 int GetMaxPlayersPerTeam()
@@ -127,11 +164,10 @@ public void OnHalfTime()
 
 public void Warmod_OnHalfSwap()
 {
-	g_bSwapSeen = true;
 	g_bLive = false;
 	g_bMatchLive = true;
-
-	CreateTimer(0.1, Timer_ExecuteSwapMenus, _, TIMER_FLAG_NO_MAPCHANGE);
+	ClearAllWaiting();
+	g_bSwapSeen = false;
 }
 
 void RemovePlayerRagdoll(int client)
@@ -208,15 +244,6 @@ public Action Timer_ExecuteSwapMenus(Handle timer)
 			if (IsPlayerAlive(i))
 			{
 				KillPlayerGuaranteed(i);
-			}
-
-			if (HasEntProp(i, Prop_Send, "m_iClass"))
-			{
-				SetEntProp(i, Prop_Send, "m_iClass", 0);
-			}
-			if (HasEntProp(i, Prop_Send, "m_iJoiningState"))
-			{
-				SetEntProp(i, Prop_Send, "m_iJoiningState", JOINSTATE_PICKING_CLASS);
 			}
 
 			g_bWaitingForClass[i] = true;
@@ -307,90 +334,19 @@ void ClearAllWaiting()
 
 public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 {
-	if (!HelperEnabled() || g_bLive)
-	{
-		return;
-	}
-
-	if (g_bSwapSeen)
-	{
-		return;
-	}
-
-	if (g_cvFight != null && g_cvFight.BoolValue)
-	{
-		return;
-	}
-
-	if (g_cvCapStatus != null)
-	{
-		int capStatus = g_cvCapStatus.IntValue;
-		if (capStatus == 6 || capStatus == 7) // 6 = KNIFE_ROUND, 7 = KNIFE_VOTE
-		{
-			return;
-		}
-	}
-
 	int client = GetClientOfUserId(event.GetInt("userid"));
-	if (client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
-	{
-		return;
-	}
-
 	int old_team = event.GetInt("oldteam");
 	int new_team = event.GetInt("team");
 
-	if (old_team == new_team)
+	if (client > 0 && client <= MaxClients)
 	{
-		return;
+		g_bWaitingForClass[client] = false;
 	}
 
-	if (new_team > 1)
+	if (old_team > 1 || new_team == 1)
 	{
-		g_bWaitingForClass[client] = true;
-
-		if (HasEntProp(client, Prop_Send, "m_iClass"))
-		{
-			SetEntProp(client, Prop_Send, "m_iClass", 0);
-		}
-		if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
-		{
-			SetEntProp(client, Prop_Send, "m_iJoiningState", JOINSTATE_PICKING_CLASS);
-		}
-
-		if (IsPlayerAlive(client))
-		{
-			KillPlayerGuaranteed(client);
-		}
-
-		DataPack pack;
-		CreateDataTimer(0.1, Timer_DelayedClassMenu, pack, TIMER_FLAG_NO_MAPCHANGE);
-		pack.WriteCell(GetClientUserId(client));
-		pack.WriteCell(new_team);
+		CreateTimer(0.2, Timer_CheckMissingPlayerForSpecs, _, TIMER_FLAG_NO_MAPCHANGE);
 	}
-}
-
-public Action Timer_DelayedClassMenu(Handle timer, DataPack pack)
-{
-	pack.Reset();
-	int client = GetClientOfUserId(pack.ReadCell());
-	int team   = pack.ReadCell();
-
-	if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client))
-	{
-		return Plugin_Stop;
-	}
-	if (!HelperEnabled() || g_bLive || GetClientTeam(client) <= 1)
-	{
-		return Plugin_Stop;
-	}
-	if (g_bSwapSeen)
-	{
-		return Plugin_Stop;
-	}
-
-	DisplayClassMenuSafe(client, team);
-	return Plugin_Stop;
 }
 
 public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
@@ -435,12 +391,6 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 	}
 
 	RemovePlayerRagdoll(client);
-
-	if (g_bWaitingForClass[client])
-	{
-		ForcePlayerSuicide(client);
-		DisplayClassMenuSafe(client);
-	}
 }
 
 // Command Listeners
@@ -462,6 +412,11 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 		|| client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
 	{
 		return Plugin_Continue;
+	}
+
+	if (StrEqual(command, "jointeam", false) && argc < 1)
+	{
+		return g_bMatchLive ? Plugin_Stop : Plugin_Continue;
 	}
 
 	int current_team = GetClientTeam(client);
@@ -498,6 +453,18 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 
 		if (StrEqual(arg, "auto", false) || target_team == 0 || target_team == 5)
 		{
+			if (current_team <= 1)
+			{
+				int countT  = GetRealTeamCount(CS_TEAM_T);
+				int countCT = GetRealTeamCount(CS_TEAM_CT);
+				if (maxPerTeam > 0 && countT >= maxPerTeam && countCT >= maxPerTeam)
+				{
+					WM_CPrintToChat(client, "%t", "Helper_TeamFull");
+					return Plugin_Stop;
+				}
+				int autoTeam = (countCT < countT) ? CS_TEAM_CT : CS_TEAM_T;
+				FakeClientCommand(client, "jointeam %d", autoTeam);
+			}
 			return Plugin_Stop;
 		}
 	}
@@ -521,7 +488,15 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 	{
 		if (maxPerTeam > 0 && GetRealTeamCount(target_team) >= maxPerTeam)
 		{
-			WM_CPrintToChat(client, "%t", "Helper_TeamFull");
+			int otherTeam = (target_team == CS_TEAM_T) ? CS_TEAM_CT : CS_TEAM_T;
+			if (GetRealTeamCount(otherTeam) < maxPerTeam)
+			{
+				DisplayClassMenuSafe(client, otherTeam);
+			}
+			else
+			{
+				WM_CPrintToChat(client, "%t", "Helper_TeamFull");
+			}
 			return Plugin_Stop;
 		}
 		return Plugin_Continue;
@@ -565,7 +540,7 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 	}
 
 	int capStatus = (g_cvCapStatus != null) ? g_cvCapStatus.IntValue : 0;
-	if ((capStatus >= 1 && capStatus <= 3) || capStatus == 4)
+	if ((capStatus >= 1 && capStatus <= 4) || capStatus == 6 || capStatus == 7)
 	{
 		return Plugin_Continue;
 	}
@@ -575,9 +550,63 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 		return Plugin_Continue;
 	}
 
-	if (g_bWaitingForClass[client])
+	// If a spectator clicked a class from the auto-opened CT/T class panel:
+	if (GetClientTeam(client) <= 1 && g_bWaitingForClass[client])
 	{
 		g_bWaitingForClass[client] = false;
+
+		int maxPerTeam = GetMaxPlayersPerTeam();
+		int countT  = GetRealTeamCount(CS_TEAM_T);
+		int countCT = GetRealTeamCount(CS_TEAM_CT);
+
+		if (maxPerTeam <= 0 || countT < maxPerTeam || countCT < maxPerTeam)
+		{
+			int neededTeam = (countCT < countT) ? CS_TEAM_CT : CS_TEAM_T;
+			int chosenClass = (neededTeam == CS_TEAM_T) ? 1 : 5;
+
+			if (argc >= 1)
+			{
+				char sClass[8];
+				GetCmdArg(1, sClass, sizeof(sClass));
+				int parsed = StringToInt(sClass);
+				if (parsed >= 1 && parsed <= 8)
+				{
+					chosenClass = parsed;
+				}
+			}
+
+			CS_SwitchTeam(client, neededTeam);
+			if (HasEntProp(client, Prop_Send, "m_iClass"))
+			{
+				SetEntProp(client, Prop_Send, "m_iClass", chosenClass);
+			}
+
+			// Close the VGUI panel for any other spectators if the teams are now full
+			if (maxPerTeam > 0 && GetRealTeamCount(CS_TEAM_T) >= maxPerTeam && GetRealTeamCount(CS_TEAM_CT) >= maxPerTeam)
+			{
+				for (int i = 1; i <= MaxClients; i++)
+				{
+					if (i != client && IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) <= 1 && g_bWaitingForClass[i])
+					{
+						g_bWaitingForClass[i] = false;
+						KeyValues kv = new KeyValues("data");
+						ShowVGUIPanel(i, "class_ter", kv, false);
+						ShowVGUIPanel(i, "class_ct",  kv, false);
+						delete kv;
+					}
+				}
+			}
+		}
+	}
+	else if (g_bWaitingForClass[client])
+	{
+		g_bWaitingForClass[client] = false;
+	}
+
+	ConVar cvWmStatus = FindConVar("wm_status");
+	if (cvWmStatus != null && cvWmStatus.IntValue == 2) // 2 = Knife round active
+	{
+		return Plugin_Continue;
 	}
 
 	if (!g_bLive && GetClientTeam(client) > 1 && !IsPlayerAlive(client))
@@ -596,9 +625,15 @@ public Action Timer_RespawnClassChosen(Handle timer, int userid)
 		return Plugin_Stop;
 	}
 
-	if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
+	ConVar cvWmStatus = FindConVar("wm_status");
+	if (cvWmStatus != null && cvWmStatus.IntValue == 2)
 	{
 		return Plugin_Stop;
+	}
+
+	if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") <= 0)
+	{
+		SetEntProp(client, Prop_Send, "m_iClass", (GetClientTeam(client) == CS_TEAM_T) ? 1 : 5);
 	}
 
 	RemovePlayerRagdoll(client);
@@ -631,20 +666,6 @@ void DisplayClassMenuSafe(int client, int forceTeam = 0)
 	if (team != CS_TEAM_T && team != CS_TEAM_CT)
 	{
 		return;
-	}
-
-	// Reset m_iClass netprop so the engine accepts a new selection
-
-	if (HasEntProp(client, Prop_Send, "m_iClass"))
-	{
-		SetEntProp(client, Prop_Send, "m_iClass", 0);
-	}
-
-	// Set joining state to picking class
-
-	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
-	{
-		SetEntProp(client, Prop_Send, "m_iJoiningState", JOINSTATE_PICKING_CLASS);
 	}
 
 	// Clean KeyValues payload without MOTD parameters
