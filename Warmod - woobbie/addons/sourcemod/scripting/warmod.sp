@@ -162,6 +162,7 @@ new bool:g_t_score = false;
 new bool:g_t_knife = true;
 new bool:g_t_had_knife = false;
 new bool:round_end = false;
+new bool:g_bRoundFreezeEnded = false;
 new Handle:g_hHudSync = INVALID_HANDLE;
 new Handle:g_half_auto_timer = INVALID_HANDLE;
 new bool:g_bCleanWeaponsDirty = false;
@@ -430,7 +431,7 @@ public OnPluginStart()
 
 	HookEvent("item_pickup", Event_Item_Pickup);
 
-	wm_db = MySQL_Connect();
+	// wm_db = MySQL_Connect();
 
 	CreateTimer(15.0, CheckNames, 0, TIMER_REPEAT);
 
@@ -488,6 +489,12 @@ public OnMapStart()
 public OnMapEnd()
 {
 	ResetSwitchCameraTimers(false);
+
+	if (g_log_file != INVALID_HANDLE)
+	{
+		CloseHandle(g_log_file);
+		g_log_file = INVALID_HANDLE;
+	}
 
 	g_cleaner_timer = INVALID_HANDLE;
 	g_h_hud_timer = INVALID_HANDLE;
@@ -567,6 +574,7 @@ public OnClientDisconnect(client)
 		return;
 	}
 
+	RefreshInfoForReadyPlayers();
 }
 
 /* OnClientCommand */
@@ -626,6 +634,12 @@ ResetMatch(bool:silent)
 	g_live = false;
 	g_first_half = true;
 	RemoveAllSpawnProtection();
+
+	if (g_log_file != INVALID_HANDLE)
+	{
+		CloseHandle(g_log_file);
+		g_log_file = INVALID_HANDLE;
+	}
 
 	if (g_hCountdownTimer != INVALID_HANDLE)
 	{
@@ -1499,6 +1513,29 @@ ReadyInfoPriv(client)
 	}
 }
 
+/* RefreshInfoForReadyPlayers */
+
+RefreshInfoForReadyPlayers()
+{
+	if (!IsActive(0, true) || !g_ready_enabled || g_live || g_t_knife)
+	{
+		return;
+	}
+
+	if (!GetConVarBool(g_h_show_info))
+	{
+		return;
+	}
+
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1 && g_player_list[i] == PLAYER_READY && !g_cancel_list[i])
+		{
+			ShowInfo(i, true, true, 0);
+		}
+	}
+}
+
 /* SwitchCameraTimer */
 
 SwitchCameraTimer(client, Float:delay)
@@ -1547,7 +1584,20 @@ public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 		RestorePlayerScores();
 	}
 	round_end = false;
+	g_bRoundFreezeEnded = false;
 	ResetSwitchCameraTimers();
+
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		if (IsClientInGame(i) && GetClientTeam(i) > 1 && !IsPlayerAlive(i))
+		{
+			if (HasEntProp(i, Prop_Send, "m_iClass") && GetEntProp(i, Prop_Send, "m_iClass") <= 0)
+			{
+				SetEntProp(i, Prop_Send, "m_iClass", (GetClientTeam(i) == 2) ? 1 : 5);
+			}
+			CS_RespawnPlayer(i);
+		}
+	}
 
 	if (!IsActive(0, true)) return;
 
@@ -1796,55 +1846,14 @@ public Action:Event_Round_End(Handle:event, const String:name[], bool:dontBroadc
 	return Plugin_Continue;
 }
 
-/* OnGameFrame */
 
-public OnGameFrame()
-{
-	if (!g_live && !g_t_knife)
-	{
-		for (new t = 2; t <= 3; t++)
-		{
-			new ent = g_iTeamManager[t];
-			if (ent <= MaxClients || !IsValidEntity(ent))
-			{
-				ent = -1;
-				while ((ent = FindEntityByClassname(ent, "cs_team_manager")) != -1)
-				{
-					if (IsValidEntity(ent))
-					{
-						new teamNum = GetEntProp(ent, Prop_Send, "m_iTeamNum");
-						if (teamNum >= 2 && teamNum <= 3)
-						{
-							g_iTeamManager[teamNum] = ent;
-						}
-					}
-				}
-				break;
-			}
-		}
-
-		for (new t = 2; t <= 3; t++)
-		{
-			new ent = g_iTeamManager[t];
-			if (ent > MaxClients && IsValidEntity(ent))
-			{
-				if (GetEntProp(ent, Prop_Send, "m_iScore") != 0)
-				{
-					SetEntProp(ent, Prop_Send, "m_iScore", 0);
-				}
-				if (HasEntProp(ent, Prop_Data, "m_iRoundsWon") && GetEntProp(ent, Prop_Data, "m_iRoundsWon") != 0)
-				{
-					SetEntProp(ent, Prop_Data, "m_iRoundsWon", 0);
-				}
-			}
-		}
-	}
-}
 
 /* Event_Round_Restart */
 
 public Event_Round_Restart(Handle:cvar, const String:oldVal[], const String:newVal[])
 {
+	g_bRoundFreezeEnded = false;
+
 	if (!IsActive(0, true))
 	{
 		return;
@@ -1868,6 +1877,8 @@ public Event_Round_Restart(Handle:cvar, const String:oldVal[], const String:newV
 
 public Event_Round_Freeze_End(Handle:event, const String:name[], bool:dontBroadcast)
 {
+	g_bRoundFreezeEnded = true;
+
 	if (!IsActive(0, true))
 	{
 		return;
@@ -1909,16 +1920,36 @@ public Event_Round_Freeze_End(Handle:event, const String:name[], bool:dontBroadc
 public Event_Player_Spawn(Handle:event, const String:name[], bool:dontBroadcast)
 {
 	new client = GetClientOfUserId(GetEventInt(event, "userid"));
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client)) return;
 
 	if (g_live || g_t_knife)
 	{
 		RemoveSpawnProtection(client);
+		if (g_bRoundFreezeEnded && !round_end && GetClientTeam(client) > 1 && IsPlayerAlive(client))
+		{
+			CreateTimer(0.1, Timer_KillLateSpawner, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+		}
 		return;
 	}
 
-	if (client <= 0 || client > MaxClients || !IsClientInGame(client)) return;
-
 	GiveSpawnProtection(client);
+}
+
+public Action:Timer_KillLateSpawner(Handle:timer, any:userid)
+{
+	new client = GetClientOfUserId(userid);
+	if (client > 0 && IsClientInGame(client) && IsPlayerAlive(client) && (g_live || g_t_knife) && g_bRoundFreezeEnded && !round_end)
+	{
+		new frags = GetFrags(client);
+		if (g_i_deaths == -1) g_i_deaths = FindDataMapInfo(client, "m_iDeaths");
+		new deaths = (g_i_deaths != -1) ? GetEntData(client, g_i_deaths) : 0;
+
+		ForcePlayerSuicide(client);
+
+		SetFrags(client, frags);
+		if (g_i_deaths != -1) SetEntData(client, g_i_deaths, deaths);
+	}
+	return Plugin_Stop;
 }
 
 /* Timer_StripC4 */
@@ -2013,14 +2044,6 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 	}
 	new bool:victim_waiting = (dead > 0 && IsClientInGame(dead) && !IsPlayerAlive(dead)
 		&& HasEntProp(dead, Prop_Send, "m_iClass") && GetEntProp(dead, Prop_Send, "m_iClass") == 0);
-
-	if (!g_live && !g_t_knife)
-	{
-		if (GetConVarBool(g_h_warmup_respawn) && !victim_waiting)
-		{
-			CreateTimer(0.2, Timer_WarmupRespawn, GetEventInt(event, "userid"));
-		}
-	}
 
 	if (!IsActive(0, true))
 	{
@@ -2235,12 +2258,9 @@ public Event_Player_Team(Handle:event, const String:name[], bool:dontBroadcast)
 				g_player_list[client] = PLAYER_UNREADY;
 			}
 
-			if (!g_live)
+			if (!g_live && !g_t_knife && GetConVarBool(g_h_warmup_respawn))
 			{
-				if (IsFakeClient(client) && GetConVarBool(g_h_warmup_respawn))
-				{
-					CreateTimer(0.5, Timer_WarmupRespawn, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
-				}
+				CreateTimer(IsFakeClient(client) ? 0.5 : 1.0, Timer_WarmupRespawn, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 			}
 		}
 		else
@@ -2250,6 +2270,7 @@ public Event_Player_Team(Handle:event, const String:name[], bool:dontBroadcast)
 				g_player_list[client] = PLAYER_DISC;
 			}
 		}
+		RefreshInfoForReadyPlayers();
 	}
 }
 
@@ -2257,7 +2278,53 @@ public Event_Player_Team(Handle:event, const String:name[], bool:dontBroadcast)
 
 public Action:Listener_JoinClass(client, const String:command[], args)
 {
+	if (client > 0 && IsClientInGame(client) && GetClientTeam(client) > 1)
+	{
+		new String:sClass[8];
+		if (args >= 1)
+		{
+			GetCmdArg(1, sClass, sizeof(sClass));
+			new iClass = StringToInt(sClass);
+			if (HasEntProp(client, Prop_Send, "m_iClass") && (iClass <= 0 || GetEntProp(client, Prop_Send, "m_iClass") <= 0))
+			{
+				SetEntProp(client, Prop_Send, "m_iClass", (GetClientTeam(client) == 2) ? 1 : 5);
+			}
+		}
+
+		if (!IsPlayerAlive(client))
+		{
+			if ((!g_live && !g_t_knife) || ((g_live || g_t_knife) && !g_bRoundFreezeEnded && !round_end))
+			{
+				CreateTimer(0.2, Timer_SpawnAfterJoinClass, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+			}
+		}
+	}
 	return Plugin_Continue;
+}
+
+public Action:Timer_SpawnAfterJoinClass(Handle:timer, any:userid)
+{
+	new client = GetClientOfUserId(userid);
+	if (client <= 0 || !IsClientInGame(client) || IsPlayerAlive(client) || GetClientTeam(client) <= 1)
+	{
+		return Plugin_Stop;
+	}
+
+	new Handle:hFight = FindConVar("wm_captains_fight_active");
+	if (hFight != INVALID_HANDLE && GetConVarBool(hFight))
+	{
+		return Plugin_Stop;
+	}
+
+	if ((!g_live && !g_t_knife) || ((g_live || g_t_knife) && !g_bRoundFreezeEnded && !round_end))
+	{
+		if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") <= 0)
+		{
+			SetEntProp(client, Prop_Send, "m_iClass", (GetClientTeam(client) == 2) ? 1 : 5);
+		}
+		CS_RespawnPlayer(client);
+	}
+	return Plugin_Stop;
 }
 
 /* Event_Bomb_Exploded */
@@ -2442,7 +2509,7 @@ public Event_Bomb_Defuse_Begin(Handle:event, const String:name[], bool:dontBroad
 	{
 		new String:log_string[256];
 		CS_GetAdvLogString(client, log_string, sizeof(log_string));
-		Log2Game("\"bomb_defuse_begin\" (player \"%s\") (kit \"%d\")", log_string, GetEventInt(event, "site"), GetEventBool(event, "haskit"));
+		Log2Game("\"bomb_defuse_begin\" (player \"%s\") (kit \"%d\")", log_string, GetEventBool(event, "haskit"));
 	}
 }
 
@@ -2720,7 +2787,7 @@ CheckScores()
 					ServerCommand("mp_restartgame %d", GetConVarInt(g_h_half_delay));
 					new Float:swap_after = GetConVarFloat(g_h_auto_swap_delay);
 					new Float:restart_done = GetConVarFloat(g_h_half_delay) + 1.0;
-					CreateTimer((swap_after > restart_done) ? swap_after : restart_done, Swap, TIMER_FLAG_NO_MAPCHANGE);
+					CreateTimer((swap_after > restart_done) ? swap_after : restart_done, Swap, _, TIMER_FLAG_NO_MAPCHANGE);
 				}
 
 				SavePlayerScores();    
@@ -2791,7 +2858,6 @@ CheckScores()
 						RenameLogs();
 					}
 					DisplayScore(0, 0, false);
-					if (GetConVarBool(g_h_auto_kick_team))
 					WM_CPrintToChatAll("%t", "Full Time");
 					if (GetConVarBool(g_h_upload_results))
 					{
@@ -2818,7 +2884,6 @@ CheckScores()
 				}
 				DisplayScore(0, 0, false);
 				WM_CPrintToChatAll("%t", "Full Time");
-				if (GetConVarBool(g_h_auto_kick_team))
 				if (GetConVarBool(g_h_upload_results))
 				{
 					new match_length = RoundFloat(GetEngineTime() - g_match_start);
@@ -2846,7 +2911,6 @@ CheckScores()
 					{
 						RenameLogs();
 					}
-					if (GetConVarBool(g_h_auto_kick_team))
 					if (GetConVarBool(g_h_upload_results))
 					{
 						new match_length = RoundFloat(GetEngineTime() - g_match_start);
@@ -2901,7 +2965,7 @@ CheckScores()
 					ServerCommand("mp_restartgame %d", GetConVarInt(g_h_half_delay));
 					new Float:swap_after = GetConVarFloat(g_h_auto_swap_delay);
 					new Float:restart_done = GetConVarFloat(g_h_half_delay) + 1.0;
-					CreateTimer((swap_after > restart_done) ? swap_after : restart_done, Swap, TIMER_FLAG_NO_MAPCHANGE);
+					CreateTimer((swap_after > restart_done) ? swap_after : restart_done, Swap, _, TIMER_FLAG_NO_MAPCHANGE);
 				}
 
 				SavePlayerScores();    
@@ -2940,7 +3004,6 @@ CheckScores()
 				else if (g_overtime_mode == 2)
 				{
 					CallForwardSafe(g_f_on_end_match);
-					if (GetConVarBool(g_h_auto_kick_team))
 					if (GetConVarBool(g_h_upload_results))
 					{
 						new match_length = RoundFloat(GetEngineTime() - g_match_start);
@@ -2967,7 +3030,6 @@ CheckScores()
 			else if (GetTOTScore() == GetConVarInt(g_h_overtime_mr) + 1 || GetCTOTScore() == GetConVarInt(g_h_overtime_mr) + 1)
 			{
 				CallForwardSafe(g_f_on_end_match);
-				if (GetConVarBool(g_h_auto_kick_team))
 				if (GetConVarBool(g_h_stats_enabled))
 				{
 					Log2Game("\"over_full_time\" \"%s\" \"%d\" \"%s\" \"%d\"", g_t_name, GetTTotalScore(), g_ct_name, GetCTTotalScore());
@@ -3022,7 +3084,7 @@ CheckScores()
 					WM_CPrintToChatAll("%t", "Half Time Auto Swap");
 					ApplyBreakWarmupSettings();
 					ServerCommand("mp_restartgame %d", GetConVarInt(g_h_half_delay));
-					CreateTimer(GetConVarFloat(g_h_auto_swap_delay), Swap, TIMER_FLAG_NO_MAPCHANGE);
+					CreateTimer(GetConVarFloat(g_h_auto_swap_delay), Swap, _, TIMER_FLAG_NO_MAPCHANGE);
 				}
 
 			SavePlayerScores();    
@@ -3048,7 +3110,6 @@ CheckScores()
 				RenameLogs();
 			}
 			DisplayScore(0, 0, false);
-			if (GetConVarBool(g_h_auto_kick_team))
 			WM_CPrintToChatAll("%t", "Full Time");
 			if (GetConVarBool(g_h_upload_results))
 			{
@@ -3198,6 +3259,7 @@ ReadyServ(client, bool:ready, bool:silent)
 			Log2Game("\"player_ready\" \"%s\"", log_string);
 		}
 		g_player_list[client] = PLAYER_READY;
+		g_cancel_list[client] = false;
 
 		if (!silent)
 		{
@@ -3223,6 +3285,7 @@ ReadyServ(client, bool:ready, bool:silent)
 	}
 
 	CheckReady();
+	RefreshInfoForReadyPlayers();
 }
 
 stock bool:CaptainsManagerActive()
@@ -3398,6 +3461,11 @@ ExecuteLiveOn3(bool:e_war)
 
 		if (GetConVarBool(g_h_stats_enabled))
 		{
+			if (g_log_file != INVALID_HANDLE)
+			{
+				CloseHandle(g_log_file);
+				g_log_file = INVALID_HANDLE;
+			}
 			new String:filepath[128];
 			if (DirExists(full_dir_path))
 			{
@@ -4832,14 +4900,23 @@ public Action:StopRecord(Handle:timer)
 
 public Action:ShowDamage(Handle:timer, any:dead_only)
 {
+	decl String:lines[32][256];
 	for (new i = 1; i <= MaxClients; i++)
 	{
-		if (user_damage[i][0] != '\0' && IsClientInGame(i) && !IsFakeClient(i) && (!dead_only || (dead_only && !IsPlayerAlive(i))))
+		if (user_damage[i][0] != '\0' && IsClientInGame(i) && !IsFakeClient(i) && (!dead_only || !IsPlayerAlive(i)))
 		{
-			PrintToConsole(i, user_damage[i]);
+			new count = ExplodeString(user_damage[i], "\n", lines, sizeof(lines), sizeof(lines[]));
+			for (new x = 0; x < count; x++)
+			{
+				if (lines[x][0] != '\0')
+				{
+					PrintToConsole(i, "%s", lines[x]);
+				}
+			}
 			user_damage[i][0] = '\0';
 		}
 	}
+	return Plugin_Stop;
 }
 
 /* SpecNextFake */
@@ -5119,7 +5196,7 @@ GetWeaponIndex(const String:weapon[])
 
 /* MySQL_Connect */
 
-Handle:MySQL_Connect()
+stock Handle:MySQL_Connect()
 {
 	new String:error[256];
 	new Handle:db = INVALID_HANDLE;
@@ -5277,7 +5354,6 @@ public Action:MessageHandler(UserMsg:msg_id, Handle:bf, const players[], players
 	}
 	else if (GetConVarBool(g_h_remove_gren_sound) && StrEqual(msg_name, "SendAudio", false))
 	{
-		PrintToServer("Incoming: %s", message);
 		if (StrEqual(message, "Radio.FireInTheHole", false))
 		{
 			return Plugin_Handled;
@@ -5466,13 +5542,18 @@ public Action:CheckNames(Handle:timer, any:client)
 
 public Action:Timer_WarmupRespawn(Handle:timer, any:userid)
 {
-	if (g_live) return Plugin_Stop;
+	if (g_live || g_t_knife || g_hCountdownTimer != INVALID_HANDLE) return Plugin_Stop;
+
+	new Handle:hFight = FindConVar("wm_captains_fight_active");
+	if (hFight != INVALID_HANDLE && GetConVarBool(hFight)) return Plugin_Stop;
 
 	new client = GetClientOfUserId(userid);
-	if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0) return Plugin_Stop;
-
 	if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1)
 	{
+		if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") <= 0)
+		{
+			SetEntProp(client, Prop_Send, "m_iClass", (GetClientTeam(client) == 2) ? 1 : 5);
+		}
 		CS_RespawnPlayer(client);
 		CreateTimer(0.3, Timer_SafeStrip, client, TIMER_FLAG_NO_MAPCHANGE);
 		GiveSpawnProtection(client);
@@ -5931,18 +6012,6 @@ public Action:Timer_WarmupHUD(Handle:timer)
         return Plugin_Continue;
     }
 
-    if (!g_t_knife)
-    {
-        new gamerules = -1;
-        while ((gamerules = FindEntityByClassname(gamerules, "cs_gamerules")) != -1)
-        {
-            if (IsValidEntity(gamerules) && HasEntProp(gamerules, Prop_Send, "m_flRoundStartTime"))
-            {
-                SetEntPropFloat(gamerules, Prop_Send, "m_flRoundStartTime", GetGameTime());
-            }
-        }
-    }
-
     new total_players = 0;
     new min_ready = GetConVarInt(g_h_min_ready);
 
@@ -6171,7 +6240,12 @@ public Native_SetPlayerReady(Handle:plugin, numParams)
     }
 
     g_player_list[client] = ready ? PLAYER_READY : PLAYER_UNREADY;
+    if (ready)
+    {
+        g_cancel_list[client] = false;
+    }
     CallForwardSafe2(g_f_on_player_ready, client, ready);
+    RefreshInfoForReadyPlayers();
 
     return 1;
 }
@@ -6244,6 +6318,11 @@ stock SyncScoreboard()
                 {
                     SetEntProp(ent, Prop_Send, "m_iScore", ct_score);
                 }
+            }
+
+            if (HasEntProp(ent, Prop_Data, "m_iRoundsWon"))
+            {
+                SetEntProp(ent, Prop_Data, "m_iRoundsWon", (team == 2) ? t_score : ct_score);
             }
         }
     }
