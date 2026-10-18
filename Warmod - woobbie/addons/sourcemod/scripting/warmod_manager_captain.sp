@@ -2,544 +2,2080 @@
 
 #include <sourcemod>
 #include <sdktools>
+#include <cstrike>
 #include <clientmod>
 #include <clientmod/multicolors>
+#undef REQUIRE_PLUGIN
+#include <warmod>
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION  "1.3.7"
-#define MODE_WARMOD     0
-#define MODE_MIX        1
-#define DISC_1V1        0
-#define DISC_2V2        1
-#define DISC_3V3        2
-#define DISC_5V5        3
-#define DISC_6V6        4
-#define ROUNDS_15       0
-#define ROUNDS_12       1
-#define ROUNDS_9        2
-#define ROUNDS_6        3
-
-/* Chat prefix */
-
+#define PLUGIN_VERSION "2.8"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
-int     g_iMode;
-int     g_iDiscipline;
-int     g_iRounds;
+#define CAPTAIN_CLASS_WAIT_TICKS 20
+#define CAPTAIN_READY_REPROMPT_SECONDS 10
+#define CAPTAIN_READY_PANEL_DELAY 1.5
+#define CAPTAIN_JOINSTATE_PICKING_CLASS 2
 
-char    g_sConfigPath[PLATFORM_MAX_PATH];
+enum
+{
+    CAPTAIN_STATUS_IDLE = 0,
+    CAPTAIN_STATUS_SELECTING,
+    CAPTAIN_STATUS_FIGHT_RESTART,
+    CAPTAIN_STATUS_FIGHT_LIVE,
+    CAPTAIN_STATUS_DRAFTING,
+    CAPTAIN_STATUS_READY_CHECK,
+    CAPTAIN_STATUS_KNIFE_ROUND,
+    CAPTAIN_STATUS_KNIFE_VOTE,
+    CAPTAIN_STATUS_HALFTIME_READY
+};
 
-ConVar  g_cvMaxPlayers = null;
-ConVar  g_cvMinReady = null;
-ConVar  g_cvMatchConfig = null;
-ConVar  g_cvReadySystem = null;
-ConVar  g_cvMaxRounds = null;
+ConVar g_cvCaptainsMod;
+ConVar g_cvCaptainsAutoSelectTime;
+ConVar g_cvMinReady;
+ConVar g_cvActive;
+ConVar g_cvCaptainsFightActive;
+ConVar g_cvHalfReady;
+ConVar g_cvCaptainStatus;
+GlobalForward g_fwdOnCaptainStatusChange;
 
-native bool Warmod_SetReadySystem(bool enable);
-native void Warmod_LaunchWarmup();
-native void Warmod_ApplyWarmupSettings();
+int g_iCaptainT = 0;
+int g_iCaptainCT = 0;
+int g_iWinner = 0;
+int g_iLoser = 0;
+int g_iReadyCountdown = 30;
+
+int g_iLastChoose = 0;
+int g_iPickUserId[9];
+int g_iPickCount = 0;
+
+bool g_bCaptainsModeActive = false;
+bool g_bCaptainsChosen = false;
+bool g_bCaptainsPlayed = false;
+bool g_bMatchFinished = false;
+bool g_bKnifeRoundInProgress = false; 
+bool g_b1v1FightLive = false;
+bool g_bReadyPhaseActive = false;
+int g_iAutoSelectCountdown = -1;
+int g_iFightRound = 0;
+
+bool g_bPlayerReady[MAXPLAYERS + 1];
+int g_iReadyRepromptTicks[MAXPLAYERS + 1];
+bool g_bReadyPromptShown[MAXPLAYERS + 1];
+bool g_bHalfReadyActive = false;
+Handle g_hReadyTimer = null;
+Handle g_hHalfStart = null;
+Handle g_hActivationTimer = null;
+Handle g_hReopenMenuTimer = null;
+
+Handle g_hFight1 = null;
+Handle g_hFight2 = null;
+Handle g_hFight3 = null;
+Handle g_hFight4 = null;
+Handle g_hFightTakeover = null;
+
+float g_fSetPosCT[3];
+float g_fSetAngCT[3];
+bool g_bSetCT = false;
+
+float g_fSetPosT[3];
+float g_fSetAngT[3];
+bool g_bSetT = false;
+
+Handle g_hFightWait = null;
+int g_iFightWaitTicks = 0;
+
+public Plugin myinfo = {
+    name        = "WarMod Manager - Captains",
+    author      = "@kam.mouh x Woobbie",
+    description = "Provides captain system with instant arena teleport and freezetime for WarMod",
+    version     = PLUGIN_VERSION,
+    url         = "https://github.com/kam19m"
+};
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
-    MarkNativeAsOptional("Warmod_SetReadySystem");
-    MarkNativeAsOptional("Warmod_LaunchWarmup");
-    MarkNativeAsOptional("Warmod_ApplyWarmupSettings");
+    CreateNative("Warmod_GetCaptainStatus", Native_GetCaptainStatus);
+    RegPluginLibrary("warmod_manager_captain");
     return APLRes_Success;
 }
 
-public Plugin myinfo = {
-
-    name        = "WarMod Manager - Menu",
-    author      = "Woobbie",
-    description = "Match type menu for WarMod",
-    version     = PLUGIN_VERSION,
-    url         = "https://github.com/Woobb1e"
-
-};
-
-public void OnPluginStart() {
-    LoadTranslations("warmod_manager/menus");
-
-    build_config_path();
-    load_settings();
-
-    RegAdminCmd("sm_warmix", cmd_warmix, ADMFLAG_CUSTOM1, "Open WarMod Manager menu");
-    RegConsoleCmd("warmix", cmd_warmix, "Open WarMod Manager menu");
-    RegAdminCmd("sm_wm", cmd_warmix, ADMFLAG_CUSTOM1, "Open WarMod Manager menu (short)");
-    RegConsoleCmd("wm", cmd_warmix, "Open WarMod Manager menu (short)");
-    RegAdminCmd("sm_warmix_mode", cmd_admin_mode, ADMFLAG_CUSTOM1, "Set match mode (0=WarMod, 1=Mix)");
-    RegAdminCmd("sm_warmix_disc", cmd_admin_discipline, ADMFLAG_CUSTOM1, "Set discipline (0=1v1, 1=2v2, 2=3v3, 3=5v5, 4=6v6)");
-    RegAdminCmd("sm_warmix_rounds", cmd_admin_rounds, ADMFLAG_CUSTOM1, "Set rounds (0=MR15, 1=MR12, 2=MR9, 3=MR6)");
-    RegAdminCmd("sm_warmix_loadcfg", cmd_reload_config, ADMFLAG_CUSTOM1, "Reload settings from config file");
-    RegAdminCmd("sm_warmix_save", cmd_save_config, ADMFLAG_CUSTOM1, "Save current settings to config file");
-    RegAdminCmd("sm_warmix_status", cmd_show_status, ADMFLAG_CUSTOM1, "Show current saved settings");
+public int Native_GetCaptainStatus(Handle plugin, int numParams)
+{
+    return (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
 }
 
-public void OnMapStart() {
-    load_settings();
-    apply_menu_settings();
-}
+void SetCaptainStatus(int newStatus)
+{
+    if (g_cvCaptainStatus == null) return;
 
-public void OnHalfTime() {
-    RequestReassert(1.0);
-}
+    int oldStatus = g_cvCaptainStatus.IntValue;
+    if (oldStatus == newStatus) return;
 
-public void OnLiveOn3() {
-    RequestReassert(1.0);
-}
+    g_cvCaptainStatus.IntValue = newStatus;
 
-public void Warmod_OnWarmup() {
-    apply_menu_settings();
-    RequestReassert(1.5);
-
-    if (g_iMode == MODE_WARMOD && can_control_warmod())
+    if (g_fwdOnCaptainStatusChange != null)
     {
-        if (core_ready_mode() >= 0)
+        Call_StartForward(g_fwdOnCaptainStatusChange);
+        Call_PushCell(newStatus);
+        Call_PushCell(oldStatus);
+        Call_Finish();
+    }
+}
+
+public void OnPluginStart()
+{
+    LoadTranslations("warmod_manager/captains");
+
+    g_cvCaptainsMod = CreateConVar("wm_captains_enable", "1", "Integrate captains mode to easy start the mix", FCVAR_NONE, true, 0.0, true, 1.0);
+    g_cvCaptainsAutoSelectTime = CreateConVar("wm_captains_auto_select_time", "30", "How long to wait for captains before auto select them", FCVAR_NONE, true, 0.0, true, 60.0);
+    g_cvCaptainsFightActive = CreateConVar("wm_captains_fight_active", "0", "Internal: 1 while the captains fight/draft owns team joining", FCVAR_DONTRECORD);
+    g_cvCaptainStatus = CreateConVar("wm_captain_status", "0", "Current Captains Manager phase code (0-8)", FCVAR_NOTIFY);
+    g_fwdOnCaptainStatusChange = new GlobalForward("Warmod_Captains_OnStatusChange", ET_Ignore, Param_Cell, Param_Cell);
+    g_cvHalfReady = CreateConVar("wm_captain_half_ready", "1", "Show the captains ready panel during halftime/overtime breaks (1 = on, 0 = off)", FCVAR_NONE, true, 0.0, true, 1.0);
+    
+    AddCommandListener(Command_JoinTeam, "jointeam");
+    AddCommandListener(Command_Say, "say");
+    AddCommandListener(Command_Say, "say_team");
+    AddCommandListener(Command_AdminCancelMatch, "cancelmatch");
+    AddCommandListener(Command_AdminCancelMatch, "cm");
+    RegConsoleCmd("sm_c", Command_TeamName, "Change team name (Captains only)");
+    RegConsoleCmd("sm_clan", Command_TeamName, "Change team name (Captains only)");
+    RegAdminCmd("sm_cpos", Command_CPos, ADMFLAG_ROOT, "Set captain fight positions");
+
+    HookEvent("player_spawn", Event_PlayerSpawn);
+    HookEvent("player_death", Event_PlayerDeath);
+    HookEvent("player_team", Event_PlayerTeam, EventHookMode_Pre);
+    HookEvent("round_start", Event_RoundStart, EventHookMode_PostNoCopy);
+    HookEvent("round_end", Event_RoundEnd);
+    
+    AddCommandListener(Command_JoinClass, "joinclass");
+    
+    CreateTimer(1.0, Timer_EverySecond, _, TIMER_REPEAT);
+}
+
+public void OnAllPluginsLoaded()
+{
+    g_cvActive = FindConVar("wm_active");
+    g_cvMinReady = FindConVar("wm_min_ready");
+    
+    if (g_cvActive != null) g_cvActive.AddChangeHook(OnConVarChanged);
+    if (g_cvMinReady != null) g_cvMinReady.AddChangeHook(OnConVarChanged);
+    g_cvCaptainsMod.AddChangeHook(OnConVarChanged);
+}
+
+public void OnConVarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+    if (convar == g_cvCaptainsMod && !g_cvCaptainsMod.BoolValue)
+    {
+        Captains_ResetState();
+        g_bCaptainsPlayed = false;
+    }
+
+    if (convar == g_cvMinReady)
+    {
+        g_bMatchFinished = false;
+        g_bCaptainsPlayed = false;
+    }
+}
+
+public void OnMapStart()
+{
+    g_hReadyTimer = null;
+    g_hActivationTimer = null;
+    g_hHalfStart = null;
+    g_hFight1 = null;
+    g_hFight2 = null;
+    g_hFight3 = null;
+    g_hFight4 = null;
+    g_hFightTakeover = null;
+    g_hFightWait = null;
+
+    g_bCaptainsPlayed = false;
+    g_bMatchFinished = false;
+    Captains_ResetState();
+}
+
+public void OnMapEnd()
+{
+    g_bCaptainsPlayed = false;
+    g_bMatchFinished = false;
+    Captains_ResetState();
+}
+
+void Captains_ResetState()
+{
+    g_iCaptainT = 0;
+    g_iCaptainCT = 0;
+    g_iWinner = 0;
+    g_iLoser = 0;
+    g_iAutoSelectCountdown = -1;
+    g_iLastChoose = 0;
+    g_iFightRound = 0;
+    g_bReadyPhaseActive = false;
+    g_bCaptainsChosen = false;
+    g_bCaptainsModeActive = false;
+    g_bKnifeRoundInProgress = false;
+    g_b1v1FightLive = false;
+    g_bHalfReadyActive = false;
+    if (g_cvCaptainsFightActive != null) g_cvCaptainsFightActive.BoolValue = false;
+    SetCaptainStatus(CAPTAIN_STATUS_IDLE);
+    
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i))
         {
-            Warmod_SetReadySystem(core_ready_mode() > 0);
+            CancelClientMenu(i);
+        }
+    }
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
+
+    if (g_hActivationTimer != null)
+    {
+        delete g_hActivationTimer;
+        g_hActivationTimer = null;
+    }
+
+    if (g_hReopenMenuTimer != null)
+    {
+        delete g_hReopenMenuTimer;
+        g_hReopenMenuTimer = null;
+    }
+
+    KillFightChain();
+    if (g_hHalfStart != null) { delete g_hHalfStart; g_hHalfStart = null; }
+}
+
+public void OnClientPutInServer(int client)
+{
+    g_bPlayerReady[client] = false;
+    g_bReadyPromptShown[client] = false;
+    g_iReadyRepromptTicks[client] = 0;
+    CheckCaptainActivation();
+}
+
+void CheckCaptainActivation()
+{
+    if (!g_cvCaptainsMod.BoolValue) return;
+    if (g_bCaptainsPlayed || g_bCaptainsModeActive || g_bMatchFinished) return;
+    if (g_cvActive != null && !g_cvActive.BoolValue) return;
+        
+    if (!g_bCaptainsModeActive && !g_bCaptainsChosen)
+    {
+        int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
+        if (GetRealClientCount() >= minReady)
+        {
+            CPrintToChatAll("%s %t", PREFIX, "One per team");
+            g_bCaptainsModeActive = true;
+            if (g_cvCaptainsFightActive != null) g_cvCaptainsFightActive.BoolValue = true;
+            SetCaptainStatus(CAPTAIN_STATUS_SELECTING);
+            Captains_SetCoreReadySystem(false);
+            g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+            
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (IsClientInGame(i) && GetClientTeam(i) > 1)
+                {
+                    ChangeClientTeam(i, 1);
+                }
+            }
         }
     }
 }
 
-public void OnResetMatch() {
-    RequestReassert(1.0);
+public void OnClientDisconnect(int client)
+{
+    g_bPlayerReady[client] = false;
+    g_bReadyPromptShown[client] = false;
+    
+    if ((g_bCaptainsModeActive && !g_bCaptainsChosen) || (g_bCaptainsChosen && !g_bCaptainsPlayed && g_iWinner != 0 && g_iLoser != 0))
+    {
+        if (g_iWinner == client || g_iLoser == client)
+        {
+            Captains_ResetState();
+            Captains_ScheduleActivationCheck();
+            return;
+        }
+    }
+    
+    if (g_iCaptainT == client)
+    {
+        g_iCaptainT = 0;
+        if (g_bCaptainsModeActive)
+        {
+            g_bCaptainsChosen = false;
+            g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+        }
+        else if (g_bCaptainsChosen)
+        {
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) == 2 && i != client)
+                {
+                    g_iCaptainT = i;
+                    break;
+                }
+            }
+        }
+    }
+    else if (g_iCaptainCT == client)
+    {
+        g_iCaptainCT = 0;
+        if (g_bCaptainsModeActive)
+        {
+            g_bCaptainsChosen = false;
+            g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+        }
+        else if (g_bCaptainsChosen)
+        {
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) == 3 && i != client)
+                {
+                    g_iCaptainCT = i;
+                    break;
+                }
+            }
+        }
+    }
 }
 
-public void OnResetHalf() {
-    RequestReassert(1.0);
+public Action Timer_EverySecond(Handle timer)
+{
+    if (g_iAutoSelectCountdown > 0)
+    {
+        g_iAutoSelectCountdown--;
+        if (g_iAutoSelectCountdown == 0)
+        {
+            bool bSuccessT = true;
+            bool bSuccessCT = true;
+            
+            if (g_iCaptainT == 0)
+            {
+                int target = Captains_GetRandomSpectator();
+                if (target > 0)
+                {
+                    g_iCaptainT = target;
+                    if (GetClientTeam(target) != 2) CS_SwitchTeam(target, 2);
+                    Captains_SpawnIfDead(target);
+                }
+                else bSuccessT = false;
+            }
+            if (g_iCaptainCT == 0)
+            {
+                int target = Captains_GetRandomSpectator();
+                if (target > 0 && target != g_iCaptainT)
+                {
+                    g_iCaptainCT = target;
+                    if (GetClientTeam(target) != 3) CS_SwitchTeam(target, 3);
+                    Captains_SpawnIfDead(target);
+                }
+                else bSuccessCT = false;
+            }
+            
+            if (!bSuccessT || !bSuccessCT || g_iCaptainT == g_iCaptainCT)
+            {
+                g_iAutoSelectCountdown = 5;
+            }
+            else
+            {
+                Captains_BeginFightSetup();
+            }
+        }
+        else
+        {
+            PrintCenterTextAll("%t", "Autoselecting", g_iAutoSelectCountdown);
+        }
+    }
+
+    if (!g_bCaptainsModeActive && !g_bCaptainsChosen && !g_bCaptainsPlayed && !g_bMatchFinished)
+    {
+        CheckCaptainActivation();
+    }
+
+    return Plugin_Continue;
 }
 
-public void OnEndMatch() {
-    RequestReassert(1.0);
-}
+public Action Timer_DelayStart1v1(Handle timer)
+{
+    g_hFightWait = null;
 
-public Action Timer_ReassertSettings(Handle timer) {
-    apply_menu_settings();
+    if (g_iCaptainT == 0 || g_iCaptainCT == 0 || g_iCaptainT == g_iCaptainCT)
+        return Plugin_Stop;
+
+    if (!IsPlayerAlive(g_iCaptainT) || !IsPlayerAlive(g_iCaptainCT))
+    {
+        g_iFightWaitTicks++;
+
+        if (g_iFightWaitTicks >= CAPTAIN_CLASS_WAIT_TICKS)
+        {
+            g_iFightWaitTicks = 0;
+
+            Captains_ReleaseUnpickedCaptain(g_iCaptainT);
+            Captains_ReleaseUnpickedCaptain(g_iCaptainCT);
+
+            return Plugin_Stop;
+        }
+
+        g_hFightWait = CreateTimer(0.5, Timer_DelayStart1v1, _, TIMER_FLAG_NO_MAPCHANGE);
+        return Plugin_Stop;
+    }
+
+    g_iFightWaitTicks = 0;
+    Captains_Start1v1Fight();
     return Plugin_Stop;
 }
 
-void RequestReassert(float delay = 1.0) {
-    CreateTimer(delay, Timer_ReassertSettings, _, TIMER_FLAG_NO_MAPCHANGE);
-}
-
-public Action cmd_warmix(int client, int args) {
-    if (!is_valid_client(client)) {
-        return Plugin_Handled;
+int Captains_GetRandomSpectator()
+{
+    int[] clients = new int[MaxClients];
+    int total = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) <= 1 && i != g_iCaptainT && i != g_iCaptainCT)
+            clients[total++] = i;
     }
-    if (!CheckCommandAccess(client, "sm_warmix", ADMFLAG_CUSTOM1, true)) {
-        WM_CReplyToCommand(client, "%t", "No_Permission");
-        return Plugin_Handled;
+    
+    if (total > 0) return clients[GetRandomInt(0, total - 1)];
+    return 0;
+}
+
+public Action Command_JoinTeam(int client, const char[] command, int args)
+{
+    if (!g_cvCaptainsMod.BoolValue || !IsClientInGame(client))
+        return Plugin_Continue;
+        
+    if (!g_bCaptainsModeActive && !(g_bCaptainsChosen && !g_bCaptainsPlayed))
+        return Plugin_Continue;
+        
+    if ((g_iWinner != 0 || g_iLoser != 0) && (client == g_iCaptainT || client == g_iCaptainCT))
+    {
+        if (g_bCaptainsModeActive)
+            CPrintToChat(client, "%s %T", PREFIX, "Cannot change team", client);
+        return Plugin_Stop;
     }
+        
+    char sTeam[16];
+    GetCmdArg(1, sTeam, sizeof(sTeam));
+    int team = StringToInt(sTeam);
 
-    load_settings();
-    show_main_menu(client);
-    return Plugin_Handled;
-}
-
-void show_main_menu(int client) {
-    Menu menu = new Menu(main_menu_handler, MENU_ACTIONS_ALL);
-
-    char sTitle[128];
-    Format(sTitle, sizeof(sTitle), "%T", "Menu_Title", client);
-    menu.SetTitle(sTitle);
-    menu.ExitButton = true;
-
-    char sItem[64];
-    char sValue[32];
-
-    if (g_iMode == MODE_WARMOD)
-        Format(sValue, sizeof(sValue), "%T", "Menu_Mode_WarMod", client);
-    else
-        Format(sValue, sizeof(sValue), "%T", "Menu_Mode_Mix", client);
-    Format(sItem, sizeof(sItem), "%T: %s", "Menu_Mode", client, sValue);
-    menu.AddItem("mode", sItem);
-
-    if (g_iDiscipline == DISC_1V1)
-        Format(sValue, sizeof(sValue), "1v1");
-    else if (g_iDiscipline == DISC_2V2)
-        Format(sValue, sizeof(sValue), "2v2");
-    else if (g_iDiscipline == DISC_3V3)
-        Format(sValue, sizeof(sValue), "3v3");
-    else if (g_iDiscipline == DISC_5V5)
-        Format(sValue, sizeof(sValue), "5v5");
-    else
-        Format(sValue, sizeof(sValue), "6v6");
-    Format(sItem, sizeof(sItem), "%T: %s", "Menu_Discipline", client, sValue);
-    menu.AddItem("discipline", sItem);
-
-    if (g_iRounds == ROUNDS_15)
-        Format(sValue, sizeof(sValue), "15");
-    else if (g_iRounds == ROUNDS_12)
-        Format(sValue, sizeof(sValue), "12");
-    else if (g_iRounds == ROUNDS_9)
-        Format(sValue, sizeof(sValue), "9");
-    else
-        Format(sValue, sizeof(sValue), "6");
-    Format(sItem, sizeof(sItem), "%T: %s", "Menu_Rounds", client, sValue);
-    menu.AddItem("rounds", sItem);
-
-    Format(sValue, sizeof(sValue), "%T", "Menu_StartListen", client);
-    menu.AddItem("listen", sValue);
-
-    menu.Display(client, 30);
-}
-
-public int main_menu_handler(Menu menu, MenuAction action, int param1, int param2) {
-    switch (action) {
-        case MenuAction_Select: {
-            char info[32];
-            menu.GetItem(param2, info, sizeof(info));
-
-            if (StrEqual(info, "mode")) {
-                g_iMode = (g_iMode + 1) % 2;
-            } else if (StrEqual(info, "discipline")) {
-                g_iDiscipline = (g_iDiscipline + 1) % 5;
-            } else if (StrEqual(info, "rounds")) {
-                g_iRounds = (g_iRounds + 1) % 4;
-            } else if (StrEqual(info, "listen")) {
-                save_settings();
-                CreateTimer(0.1, timer_apply_and_restart, GetClientUserId(param1), TIMER_FLAG_NO_MAPCHANGE);
-                return 0;
+    if (StrEqual(sTeam, "auto", false) || StrEqual(sTeam, "0") || StrEqual(sTeam, "5") || team == 0 || team == 5)
+    {
+        if (g_bCaptainsChosen && !g_bCaptainsPlayed && GetClientTeam(client) <= 1)
+        {
+            int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
+            int countT = GetClientCountTeam(2);
+            int countCT = GetClientCountTeam(3);
+            if (countT + countCT < minReady)
+            {
+                int neededTeam = (countCT < countT) ? 3 : 2;
+                FakeClientCommand(client, "jointeam %d", neededTeam);
             }
-            reopen_menu(param1);
         }
-        case MenuAction_End: {
-            delete menu;
+        return Plugin_Stop;
+    }
+
+    if (g_bCaptainsModeActive && g_iWinner != 0 && g_iLoser != 0)
+    {
+        if (team != 1)
+        {
+            CPrintToChat(client, "%s %T", PREFIX, "Wait For Draft", client);
+            return Plugin_Stop;
+        }
+        return Plugin_Continue;
+    }
+    
+    if (client == g_iCaptainT && team == 3)
+    {
+        CPrintToChat(client, "%s %T", PREFIX, "Captain T Switch Spec", client);
+        return Plugin_Stop;
+    }
+    if (client == g_iCaptainCT && team == 2)
+    {
+        CPrintToChat(client, "%s %T", PREFIX, "Captain CT Switch Spec", client);
+        return Plugin_Stop;
+    }
+    
+    if (team == 1)
+    {
+        if (g_iAutoSelectCountdown != -1 && (g_iCaptainT == client || g_iCaptainCT == client))
+            return Plugin_Stop;
+        return Plugin_Continue;
+    }
+    
+    int capStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    if (capStatus >= CAPTAIN_STATUS_SELECTING && capStatus <= CAPTAIN_STATUS_FIGHT_LIVE)
+    {
+        if (team == 2)
+        {
+            if (g_iCaptainT != 0 && g_iCaptainT != client)
+            {
+                if (GetClientTeam(client) != 1) ChangeClientTeam(client, 1);
+                CPrintToChat(client, "%s %T", PREFIX, "Captain T in team", client);
+                return Plugin_Stop;
+            }
+        }
+        else if (team == 3)
+        {
+            if (g_iCaptainCT != 0 && g_iCaptainCT != client)
+            {
+                if (GetClientTeam(client) != 1) ChangeClientTeam(client, 1);
+                CPrintToChat(client, "%s %T", PREFIX, "Captain CT in team", client);
+                return Plugin_Stop;
+            }
+        }
+    }
+    
+    return Plugin_Continue;
+}
+
+public Action Command_JoinClass(int client, const char[] command, int args)
+{
+	if (g_bCaptainsModeActive && !g_b1v1FightLive && g_iWinner == 0 && (client == g_iCaptainT || client == g_iCaptainCT))
+	{
+		if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1)
+		{
+			CreateTimer(0.2, Timer_RespawnOnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+		}
+	}
+	return Plugin_Continue;
+}
+
+public Action Timer_RespawnOnClassChosen(Handle timer, any userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1)
+    {
+        if (g_bCaptainsModeActive && !g_b1v1FightLive && g_iWinner == 0 && (client == g_iCaptainT || client == g_iCaptainCT))
+        {
+            Captains_SpawnIfDead(client);
+        }
+    }
+    return Plugin_Stop;
+}
+
+public Action Command_Say(int client, const char[] command, int args)
+{
+    return Plugin_Continue;
+}
+
+public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
+{
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    int oldteam = event.GetInt("oldteam");
+    int team = event.GetInt("team");
+    
+    if (!g_cvCaptainsMod.BoolValue || client <= 0 || !IsClientInGame(client))
+        return Plugin_Continue;
+
+    if (oldteam == 2 && g_iCaptainT == client && team != 2) g_iCaptainT = 0;
+    if (oldteam == 3 && g_iCaptainCT == client && team != 3) g_iCaptainCT = 0;
+        
+    if (!g_bCaptainsModeActive)
+    {
+        if (g_bCaptainsChosen && !g_bCaptainsPlayed && team == 1 && g_iWinner != 0 && g_iLoser != 0)
+        {
+            Captains_ResumePicking();
+        }
+        return Plugin_Continue;
+    }
+        
+    if (team == 2)
+    {
+        if (g_iCaptainT == 0 && g_iCaptainCT != client)
+        {
+            g_iCaptainT = client;
+            CreateTimer(0.5, Timer_RespawnOnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+            if (g_iCaptainCT != 0 && g_iCaptainCT != client) Captains_ScheduleTakeover();
+        }
+    }
+    else if (team == 3)
+    {
+        if (g_iCaptainCT == 0 && g_iCaptainT != client)
+        {
+            g_iCaptainCT = client;
+            CreateTimer(0.5, Timer_RespawnOnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+            if (g_iCaptainT != 0 && g_iCaptainT != client) Captains_ScheduleTakeover();
+        }
+    }
+    else
+    {
+        if ((oldteam == 2 || oldteam == 3) && g_iWinner == 0 && g_iLoser == 0
+            && (g_iCaptainT == 0 || g_iCaptainCT == 0) && g_iAutoSelectCountdown == -1)
+        {
+            g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+            SetCaptainStatus(CAPTAIN_STATUS_SELECTING);
+            CPrintToChatAll("%s %t", PREFIX, "Captain Left Fight");
+        }
+
+        if ((g_bCaptainsModeActive && !g_bCaptainsChosen) || (g_bCaptainsChosen && !g_bCaptainsPlayed && g_iWinner != 0 && g_iLoser != 0))
+        {
+            if (g_iWinner == client || g_iLoser == client)
+            {
+                Captains_ResetState();
+                CheckCaptainActivation();
+                return Plugin_Continue;
+            }
+        }
+        
+        if (g_iCaptainT == client && g_bCaptainsModeActive)
+        {
+            g_iCaptainT = 0;
+            g_bCaptainsChosen = false;
+            g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+            SetCaptainStatus(CAPTAIN_STATUS_SELECTING);
+        }
+        if (g_iCaptainCT == client && g_bCaptainsModeActive)
+        {
+            g_iCaptainCT = 0;
+            g_bCaptainsChosen = false;
+            g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+            SetCaptainStatus(CAPTAIN_STATUS_SELECTING);
+        }
+    }
+    return Plugin_Continue;
+}
+
+public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
+{
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    if (client <= 0 || !IsClientInGame(client)) return;
+
+    if (g_bCaptainsModeActive && g_iWinner == 0 && g_iLoser == 0)
+    {
+        if (client != g_iCaptainT && client != g_iCaptainCT) return;
+
+        StripAndGiveKnife(client);
+        CreateTimer(0.1, Timer_ForceMoneyZero, GetClientUserId(client));
+        RealignCaptains();
+        return;
+    }
+
+    if ((g_bReadyPhaseActive || g_bHalfReadyActive) && GetClientTeam(client) > 1 && !g_bPlayerReady[client])
+    {
+        CreateTimer(0.5, Timer_ShowReadyOnSpawn, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+    }
+}
+
+public Action Timer_ShowReadyOnSpawn(Handle timer, any userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client > 0 && IsClientInGame(client) && IsPlayerAlive(client) && (g_bReadyPhaseActive || g_bHalfReadyActive) && !g_bPlayerReady[client])
+    {
+        ShowCaptainReadyMenu(client);
+    }
+    return Plugin_Stop;
+}
+
+void RealignCaptains()
+{
+    TeleportSingleCaptain(g_iCaptainT);
+    TeleportSingleCaptain(g_iCaptainCT);
+}
+
+public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
+{
+    if (!g_bCaptainsModeActive || g_iWinner != 0 || g_iLoser != 0) return;
+
+    g_iFightRound++;
+    RealignCaptains();
+}
+
+public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
+{
+    if (!g_bCaptainsModeActive || g_bCaptainsChosen)
+        return;
+        
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    int attacker = GetClientOfUserId(event.GetInt("attacker"));
+
+    if (g_iWinner != 0 || g_iCaptainT == 0 || g_iCaptainCT == 0 || g_iCaptainT == g_iCaptainCT)
+        return;
+
+    if (client <= 0 || (client != g_iCaptainT && client != g_iCaptainCT))
+        return;
+
+    int opponent = (client == g_iCaptainT) ? g_iCaptainCT : g_iCaptainT;
+
+    if (attacker > 0 && attacker != client && (attacker == g_iCaptainT || attacker == g_iCaptainCT))
+        g_iWinner = attacker;
+    else
+        g_iWinner = opponent;
+
+    g_iLoser = client;
+
+    SetCaptainStatus(CAPTAIN_STATUS_DRAFTING);
+    DisplayPlayersToClient(g_iWinner);
+}
+
+void StripAndGiveKnife(int client)
+{
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client)) return;
+
+    for (int i = 0; i < 5; i++)
+    {
+        if (i == 2) continue;
+        int weapon = -1;
+        while ((weapon = GetPlayerWeaponSlot(client, i)) != -1)
+        {
+            RemovePlayerItem(client, weapon);
+            AcceptEntityInput(weapon, "Kill");
+        }
+    }
+
+    int knife = GetPlayerWeaponSlot(client, 2);
+    if (knife == -1 || !IsValidEntity(knife)) knife = GivePlayerItem(client, "weapon_knife");
+
+    if (knife != -1 && IsValidEntity(knife))
+    {
+        EquipPlayerWeapon(client, knife);
+        float now = GetGameTime();
+        SetEntPropFloat(client, Prop_Send, "m_flNextAttack", now);
+    }
+    
+    SetEntProp(client, Prop_Send, "m_iAccount", 0);
+    FakeClientCommand(client, "use weapon_knife");
+}
+
+public Action Timer_ForceMoneyZero(Handle timer, int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client > 0 && IsClientInGame(client)) SetEntProp(client, Prop_Send, "m_iAccount", 0);
+    return Plugin_Stop;
+}
+
+void DisplayPlayersToClient(int client)
+{
+    if (client == 0 || !IsClientInGame(client)) return;
+
+    g_iLastChoose = client;
+
+    char buffer[128];
+    int count = FillSpectatorKeys();
+    int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
+    int inGameCount = GetClientCountTeam(2) + GetClientCountTeam(3);
+
+    if (count == 0 || inGameCount >= minReady)
+    {
+        if (inGameCount < minReady)
+        {
+            g_bCaptainsModeActive = false;
+            g_bCaptainsChosen = true;
+            if (g_cvCaptainsFightActive != null) g_cvCaptainsFightActive.BoolValue = false;
+        }
+        else Captains_StartMatchPhase();
+        return;
+    }
+
+    Panel panel = new Panel();
+    Format(buffer, sizeof(buffer), "%T", "SelectPlayer", client);
+    panel.SetTitle(buffer);
+    panel.DrawText("------------------------");
+
+    for (int k = 0; k < g_iPickCount; k++)
+    {
+        int target = GetClientOfUserId(g_iPickUserId[k]);
+        if (target > 0 && IsClientInGame(target))
+        {
+            char name[MAX_NAME_LENGTH];
+            GetClientName(target, name, sizeof(name));
+            panel.DrawItem(name);
+        }
+    }
+
+    panel.Send(client, Handler_SelectPlayer, MENU_TIME_FOREVER);
+    delete panel;
+
+    if (g_hReopenMenuTimer != null)
+    {
+        delete g_hReopenMenuTimer;
+        g_hReopenMenuTimer = null;
+    }
+    g_hReopenMenuTimer = CreateTimer(4.0, Timer_ReopenMenu, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+int FillSpectatorKeys()
+{
+    g_iPickCount = 0;
+    for (int i = 1; i <= MaxClients && g_iPickCount < 9; i++)
+    {
+        if (i != g_iLastChoose && IsClientInGame(i) && GetClientTeam(i) <= 1 && !IsFakeClient(i))
+        {
+            g_iPickUserId[g_iPickCount] = GetClientUserId(i);
+            g_iPickCount++;
+        }
+    }
+    return g_iPickCount;
+}
+
+public Action Timer_ReopenMenu(Handle timer, any userid)
+{
+    g_hReopenMenuTimer = null;
+    int client = GetClientOfUserId(userid);
+    if (client == 0 || client != g_iLastChoose || g_bCaptainsChosen) return Plugin_Stop;
+    DisplayPlayersToClient(client);
+    return Plugin_Stop;
+}
+
+void Captains_ResumePicking()
+{
+    if (g_hReadyTimer != null) { delete g_hReadyTimer; g_hReadyTimer = null; }
+    
+    g_bCaptainsChosen = false;
+    g_bCaptainsModeActive = true;
+    
+    for (int i = 1; i <= MaxClients; i++)
+        if (IsClientInGame(i) && !IsFakeClient(i)) CancelClientMenu(i);
+    
+    int winner_team = GetClientTeam(g_iWinner);
+    int looser_team = GetClientTeam(g_iLoser);
+    int winner_count = GetClientCountTeam(winner_team);
+    int looser_count = GetClientCountTeam(looser_team);
+    
+    if (looser_count < winner_count) DisplayPlayersToClient(g_iLoser);
+    else DisplayPlayersToClient(g_iWinner);
+}
+
+public int Handler_SelectPlayer(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_Select)
+    {
+        if (param2 < 1 || param2 > g_iPickCount) return 0;
+
+        int target = GetClientOfUserId(g_iPickUserId[param2 - 1]);
+        
+        if (target == 0 || !IsClientInGame(target))
+        {
+            CPrintToChat(param1, "%s %T", PREFIX, "Player left the game", param1);
+            DisplayPlayersToClient(param1);
+            return 0;
+        }
+        
+        int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
+        if (GetClientCountTeam(2) + GetClientCountTeam(3) + 1 < minReady)
+            Captains_CheckTeams(param1, target);
+        else
+        {
+            if (GetClientCountTeam(2) > GetClientCountTeam(3)) ForcePlayerTeamAndSpawn(target, 3);
+            else ForcePlayerTeamAndSpawn(target, 2);
+            Captains_StartMatchPhase();
         }
     }
     return 0;
 }
 
-    void reopen_menu(int client)
+void Captains_CheckTeams(int chooser, int target)
+{
+    int looser_team = GetClientTeam(g_iLoser);
+    int looser_count = GetClientCountTeam(looser_team);
+    int winner_team = GetClientTeam(g_iWinner);
+    int winner_count = GetClientCountTeam(winner_team);
+    
+    if (g_iWinner == chooser)
     {
-        if (is_valid_client(client))
-        {
-            CreateTimer(0.15, timer_reopen_menu, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
-        }
+        if (looser_count < winner_count) { DisplayPlayersToClient(g_iLoser); return; }
+        ForcePlayerTeamAndSpawn(target, winner_team);
+        winner_count++;
+        
+        if (looser_count < winner_count) DisplayPlayersToClient(g_iLoser);
+        else DisplayPlayersToClient(g_iWinner);
     }
-
-    public Action timer_reopen_menu(Handle timer, any userid)
+    else if (g_iLoser == chooser)
     {
-        int client = GetClientOfUserId(userid);
-        if (is_valid_client(client))
-        {
-            show_main_menu(client);
-        }
-        return Plugin_Stop;
+        if (looser_count >= winner_count) { DisplayPlayersToClient(g_iWinner); return; }
+        ForcePlayerTeamAndSpawn(target, looser_team);
+        looser_count++;
+        
+        if (looser_count < winner_count) DisplayPlayersToClient(g_iLoser);
+        else DisplayPlayersToClient(g_iWinner);
     }
+}
 
-    public Action timer_apply_and_restart(Handle timer, any userid)
+int GetClientCountTeam(int team)
+{
+    int count = 0;
+    for (int i = 1; i <= MaxClients; i++)
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) == team) count++;
+    return count;
+}
+
+int GetRealClientCount()
+{
+    int count = 0;
+    for (int i = 1; i <= MaxClients; i++)
+        if (IsClientInGame(i) && !IsFakeClient(i)) count++;
+    return count;
+}
+
+public Action Command_TeamName(int client, int args)
+{
+    if (client == 0 || !IsClientInGame(client)) return Plugin_Handled;
+
+    if (!g_bCaptainsPlayed)
     {
-    int client = GetClientOfUserId(userid);
-    if (!is_valid_client(client)) {
-        return Plugin_Stop;
+        CPrintToChat(client, "%s %T", PREFIX, "Team Name Not Live", client);
+        return Plugin_Handled;
     }
 
-    int iRounds = 0;
-    int iPlayers = 0;
+    bool bCaptain = (client == g_iCaptainT || client == g_iCaptainCT);
+    bool bActingCaptain = (g_iCaptainT == 0 && GetClientTeam(client) == 2)
+                       || (g_iCaptainCT == 0 && GetClientTeam(client) == 3);
 
-    if (g_iRounds == ROUNDS_15) {
-        iRounds = 15;
-    } else if (g_iRounds == ROUNDS_12) {
-        iRounds = 12;
-    } else if (g_iRounds == ROUNDS_9) {
-        iRounds = 9;
-    } else {
-        iRounds = 6;
-    }
-
-    if (g_iDiscipline == DISC_1V1)
-        iPlayers = 2;
-    else if (g_iDiscipline == DISC_2V2)
-        iPlayers = 4;
-    else if (g_iDiscipline == DISC_3V3)
-        iPlayers = 6;
-    else if (g_iDiscipline == DISC_5V5)
-        iPlayers = 10;
-    else
-        iPlayers = 12;
-
-    if (can_control_warmod())
+    if (!bCaptain && !bActingCaptain)
     {
-        Warmod_ApplyWarmupSettings();
+        CPrintToChat(client, "%s %T", PREFIX, "Team Name Only Captains", client);
+        return Plugin_Handled;
     }
 
-    apply_menu_settings();
-    if (g_cvMaxRounds == null) {
-        g_cvMaxRounds = FindConVar("wm_max_rounds");
-    }
-    if (g_cvMaxRounds != null) {
-        g_cvMaxRounds.IntValue = iRounds;
-    }
-
-    RequestReassert(1.5);
-
-    if (can_control_warmod())
+    if (args < 1)
     {
-        Warmod_LaunchWarmup();
+        CPrintToChat(client, "%s %T", PREFIX, "Team Name Usage", client);
+        return Plugin_Handled;
     }
-    else
+
+    char name[64];
+    GetCmdArgString(name, sizeof(name));
+    StripQuotes(name);
+
+    int team = GetClientTeam(client);
+    if (team == 2)
     {
-        ServerCommand("mp_restartgame 1");
+        ServerCommand("t \"%s\"", name);
+        CPrintToChatAll("%s %t", PREFIX, "Team Name Set T", name);
     }
-    char sMode[16];
-    if (g_iMode == MODE_WARMOD)
-        strcopy(sMode, sizeof(sMode), "WarMod");
-    else
-        strcopy(sMode, sizeof(sMode), "Mix");
+    else if (team == 3)
+    {
+        ServerCommand("ct \"%s\"", name);
+        CPrintToChatAll("%s %t", PREFIX, "Team Name Set CT", name);
+    }
+    return Plugin_Handled;
+}
 
-    char sDiscipline[8];
-    if (g_iDiscipline == DISC_1V1)
-        strcopy(sDiscipline, sizeof(sDiscipline), "1v1");
-    else if (g_iDiscipline == DISC_2V2)
-        strcopy(sDiscipline, sizeof(sDiscipline), "2v2");
-    else if (g_iDiscipline == DISC_3V3)
-        strcopy(sDiscipline, sizeof(sDiscipline), "3v3");
-    else if (g_iDiscipline == DISC_5V5)
-        strcopy(sDiscipline, sizeof(sDiscipline), "5v5");
-    else
-        strcopy(sDiscipline, sizeof(sDiscipline), "6v6");
+public Action Command_AdminCancelMatch(int client, const char[] command, int argc)
+{
+    g_bMatchFinished = false;
+    g_bCaptainsPlayed = false;
+    Captains_ResetState();
 
-    WM_CPrintToChat(client, "%t", "Menu_Applied", sMode, sDiscipline, iRounds);
+    if (g_cvCaptainsMod.BoolValue)
+    {
+        Captains_SetCoreReadySystem(false);
+        Captains_ScheduleActivationCheck();
+    }
+    return Plugin_Continue;
+}
+
+public void OnResetMatch() 
+{ 
+    if (!g_bMatchFinished)
+    {
+        g_bCaptainsPlayed = false;
+    }
+    Captains_ResetState(); 
+}
+
+public void OnEndMatch()
+{
+    g_bMatchFinished = true;
+    g_bCaptainsPlayed = true;
+    Captains_ResetState();
+}
+
+public void Warmod_OnWarmup()
+{
+    Captains_ResetState();
+
+    if (g_bMatchFinished || g_bCaptainsPlayed)
+    {
+        return;
+    }
+
+    if (g_cvCaptainsMod.BoolValue)
+    {
+        Captains_SetCoreReadySystem(false);
+        Captains_ScheduleActivationCheck();
+    }
+}
+
+public void Warmod_OnMatchCancelled() 
+{ 
+    if (g_bMatchFinished)
+    {
+        Captains_ResetState();
+        return;
+    }
+
+    g_bMatchFinished = false;
+    g_bCaptainsPlayed = false;
+    Captains_ResetState(); 
+
+    if (g_cvCaptainsMod.BoolValue)
+    {
+        Captains_SetCoreReadySystem(false);
+        Captains_ScheduleActivationCheck();
+    }
+}
+
+public void Warmod_OnLaunchWarmup()
+{
+    g_bMatchFinished = false;
+    g_bCaptainsPlayed = false;
+    Captains_ResetState();
+
+    if (g_cvCaptainsMod.BoolValue)
+    {
+        Captains_SetCoreReadySystem(false);
+        Captains_ScheduleActivationCheck();
+    }
+}
+
+void Captains_ScheduleActivationCheck()
+{
+    if (g_hActivationTimer != null)
+    {
+        delete g_hActivationTimer;
+        g_hActivationTimer = null;
+    }
+    g_hActivationTimer = CreateTimer(1.0, Timer_CheckActivationDelayed, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_CheckActivationDelayed(Handle timer)
+{
+    g_hActivationTimer = null;
+
+    if (!g_bCaptainsModeActive && !g_bCaptainsChosen && !g_bCaptainsPlayed && !g_bMatchFinished)
+    {
+        CheckCaptainActivation();
+    }
     return Plugin_Stop;
 }
 
-int core_ready_mode()
+public void OnLiveOn3() { Captains_OnMatchStart(); }
+public void Warmod_OnLiveStarting() { Captains_OnMatchStart(); }
+public void OnHalfTime() { Captains_OnHalfTime(); }
+public void OnResetHalf() { Captains_ClearHalfReady(); }
+
+bool Captains_IsOvertime()
 {
-    if (g_cvReadySystem == null) {
-        g_cvReadySystem = FindConVar("wm_ready_system");
-    }
-    return (g_cvReadySystem != null) ? g_cvReadySystem.IntValue : 0;
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_IsOvertime") != FeatureStatus_Available)
+        return false;
+    return Warmod_IsOvertime();
 }
 
-bool can_control_warmod()
+void Captains_OnMatchStart()
 {
-    return (GetFeatureStatus(FeatureType_Native, "Warmod_SetReadySystem") == FeatureStatus_Available);
+    g_bCaptainsPlayed = true;
+    g_bCaptainsModeActive = false;
+    g_bCaptainsChosen = false;
+    g_bKnifeRoundInProgress = false;
+    g_bReadyPhaseActive = false;
+    g_bHalfReadyActive = false;
+    if (g_hHalfStart != null) { delete g_hHalfStart; g_hHalfStart = null; }
+    if (g_cvCaptainsFightActive != null) g_cvCaptainsFightActive.BoolValue = false;
+    SetCaptainStatus(CAPTAIN_STATUS_IDLE);
+    if (g_hReadyTimer != null) { delete g_hReadyTimer; g_hReadyTimer = null; }
 }
 
-void apply_menu_settings() {
-    int iPlayers;
-    if (g_iDiscipline == DISC_1V1)
-        iPlayers = 2;
-    else if (g_iDiscipline == DISC_2V2)
-        iPlayers = 4;
-    else if (g_iDiscipline == DISC_3V3)
-        iPlayers = 6;
-    else if (g_iDiscipline == DISC_5V5)
-        iPlayers = 10;
-    else
-        iPlayers = 12;
-    int iRnd = (g_iRounds == ROUNDS_15) ? 15 : (g_iRounds == ROUNDS_12) ? 12 : (g_iRounds == ROUNDS_9) ? 9 : 6;
+void Captains_StartMatchPhase()
+{
+    g_bCaptainsModeActive = false;
+    g_bCaptainsChosen = true;
 
-    char sMatchConfig[64];
-    Format(sMatchConfig, sizeof(sMatchConfig), "warmod/ruleset_mr%d.cfg", iRnd);
+    if (g_cvCaptainsFightActive != null) g_cvCaptainsFightActive.BoolValue = false;
 
-    if (g_cvMaxPlayers == null) {
-        g_cvMaxPlayers = FindConVar("wm_max_players");
-    }
-    if (g_cvMinReady == null) {
-        g_cvMinReady = FindConVar("wm_min_ready");
-    }
-    if (g_cvMatchConfig == null) {
-        g_cvMatchConfig = FindConVar("wm_match_config");
-    }
+    CreateTimer(CAPTAIN_READY_PANEL_DELAY, Timer_StartReadyPhaseDelay, _, TIMER_FLAG_NO_MAPCHANGE);
+}
 
-    if (g_cvMaxPlayers != null && g_cvMaxPlayers.IntValue != iPlayers) {
-        g_cvMaxPlayers.IntValue = iPlayers;
-    }
-    if (g_cvMinReady != null && g_cvMinReady.IntValue != iPlayers) {
-        g_cvMinReady.IntValue = iPlayers;
-    }
-    if (g_cvMatchConfig != null) {
-        char sCurrent[64];
-        g_cvMatchConfig.GetString(sCurrent, sizeof(sCurrent));
-        if (!StrEqual(sCurrent, sMatchConfig, false)) {
-            g_cvMatchConfig.SetString(sMatchConfig);
-        }
-    }
+public Action Timer_StartReadyPhaseDelay(Handle timer)
+{
+    StartCaptainReadyPanel();
+    return Plugin_Stop;
+}
 
-    ConVar cvCaptains = FindConVar("wm_captains_enable");
-    if (cvCaptains != null)
+void StartCaptainReadyPanel()
+{
+    g_bReadyPhaseActive = true;
+    g_iReadyCountdown = 30;
+    SetCaptainStatus(CAPTAIN_STATUS_READY_CHECK);
+
+    for (int i = 1; i <= MaxClients; i++)
     {
-        int targetCap = (g_iMode == MODE_MIX) ? 1 : 0;
-        if (cvCaptains.IntValue != targetCap)
+        g_bPlayerReady[i] = false;
+        g_iReadyRepromptTicks[i] = 0;
+        g_bReadyPromptShown[i] = false;
+        SyncCoreReadyPanel(i, false);
+    }
+
+    Captains_HandoverToCoreReady();
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
         {
-            cvCaptains.IntValue = targetCap;
+            if (!IsPlayerAlive(i))
+            {
+                CS_RespawnPlayer(i);
+            }
+            CancelClientMenu(i);
+            ShowCaptainReadyMenu(i);
+        }
+    }
+
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
+    g_hReadyTimer = CreateTimer(1.0, Timer_ReadyCountdownCheck, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+}
+
+/* =========================================================================
+ *  HALFTIME / OVERTIME READY PANEL
+ * ========================================================================= */
+
+void Captains_OnHalfTime()
+{
+    if (Captains_IsOvertime()) return;
+
+    if (!g_cvCaptainsMod.BoolValue) return;
+
+    if (g_cvHalfReady == null) g_cvHalfReady = FindConVar("wm_captain_half_ready");
+
+    if (g_cvHalfReady == null || !g_cvHalfReady.BoolValue)
+    {
+        Captains_SetCoreReadySystem(false);
+        return;
+    }
+
+    if (g_bReadyPhaseActive || g_bHalfReadyActive) return;
+
+    g_bHalfReadyActive = true;
+
+    Captains_CancelHalfAutoLive();
+
+    Captains_SetCoreReadySystem(true);
+
+    if (g_hHalfStart != null) { delete g_hHalfStart; g_hHalfStart = null; }
+    g_hHalfStart = CreateTimer(3.0, Timer_StartHalfReadyPanel, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+bool Captains_CancelHalfAutoLive()
+{
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_CancelHalfAutoLive") != FeatureStatus_Available)
+        return false;
+
+    Warmod_CancelHalfAutoLive();
+    return true;
+}
+
+public Action Timer_StartHalfReadyPanel(Handle timer)
+{
+    g_hHalfStart = null;
+
+    if (!g_bHalfReadyActive) return Plugin_Stop;
+
+    if (Captains_IsOvertime())
+    {
+        g_bHalfReadyActive = false;
+        g_hHalfStart = null;
+        return Plugin_Stop;
+    }
+
+    StartHalfReadyPanel();
+    return Plugin_Stop;
+}
+
+void StartHalfReadyPanel()
+{
+    g_iReadyCountdown = 30;
+    SetCaptainStatus(CAPTAIN_STATUS_HALFTIME_READY);
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        g_bPlayerReady[i] = false;
+        g_iReadyRepromptTicks[i] = 0;
+        g_bReadyPromptShown[i] = false;
+        SyncCoreReadyPanel(i, false);
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
+        {
+            if (!IsPlayerAlive(i))
+            {
+                CS_RespawnPlayer(i);
+            }
+            CancelClientMenu(i);
+            ShowCaptainReadyMenu(i);
+        }
+    }
+
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
+    g_hReadyTimer = CreateTimer(1.0, Timer_ReadyCountdownCheck, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+}
+
+/* =========================================================================
+ *  CORE READY SYSTEM OWNERSHIP
+ * ========================================================================= */
+
+bool Captains_SetCoreReadySystem(bool enable)
+{
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_SetReadySystem") != FeatureStatus_Available)
+        return false;
+
+    Warmod_SetReadySystem(enable);
+    return true;
+}
+
+bool Captains_IsCoreReadySystemOn()
+{
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_IsReadySystemEnabled") != FeatureStatus_Available)
+        return false;
+
+    return Warmod_IsReadySystemEnabled();
+}
+
+void Captains_HandoverToCoreReady()
+{
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_SetReadySystem") != FeatureStatus_Available) return;
+
+    Captains_SetCoreReadySystem(true);
+
+    if (Captains_IsCoreReadySystemOn())
+    {
+        CPrintToChatAll("%s %t", PREFIX, "Ready Phase Handover");
+    }
+}
+
+void SyncCoreReadyPanel(int client, bool ready)
+{
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_SetPlayerReady") == FeatureStatus_Available)
+    {
+        Warmod_SetPlayerReady(client, ready);
+    }
+}
+
+void Captains_CloseClassVGUIPanels(int client)
+{
+    if (client <= 0 || !IsClientInGame(client)) return;
+
+    KeyValues kv = new KeyValues("data");
+    ShowVGUIPanel(client, "class_ter", kv, false);
+    ShowVGUIPanel(client, "class_ct",  kv, false);
+    delete kv;
+}
+
+void ShowCaptainReadyMenu(int client)
+{
+    if (client <= 0 || !IsClientInGame(client)) return;
+    if (g_bPlayerReady[client]) return;
+
+    Captains_SpawnIfDead(client);
+
+    g_bReadyPromptShown[client] = true;
+
+    Captains_CloseClassVGUIPanels(client);
+
+    Panel panel = new Panel();
+
+    char buffer[128];
+    Format(buffer, sizeof(buffer), "%T", "ReadyMenu_Title", client);
+    panel.SetTitle(buffer);
+
+    panel.DrawText("--------------------------------");
+
+    Format(buffer, sizeof(buffer), "%T", "ReadyMenu_Accept", client);
+    panel.DrawItem(buffer);
+
+    Format(buffer, sizeof(buffer), "%T", "ReadyMenu_Decline", client);
+    panel.DrawItem(buffer);
+
+    panel.DrawText("--------------------------------");
+
+    panel.Send(client, Handler_CaptainReadyMenu, MENU_TIME_FOREVER);
+    delete panel;
+}
+
+public int Handler_CaptainReadyMenu(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_Select && (g_bReadyPhaseActive || g_bHalfReadyActive))
+    {
+        g_iReadyRepromptTicks[param1] = 0;
+
+
+        if (param2 == 1)
+        {
+            if (!g_bPlayerReady[param1])
+            {
+                char name[MAX_NAME_LENGTH];
+                GetClientName(param1, name, sizeof(name));
+                CPrintToChatAll("%s %t", PREFIX, "Player Is Ready", name);
+
+                g_bPlayerReady[param1] = true;
+                SyncCoreReadyPanel(param1, true);
+            }
+
+            if (g_bHalfReadyActive) CheckAndStartSecondHalf();
+            else CheckAndLaunchKnifeRound();
+        }
+        else if (param2 == 2)
+        {
+            char name[MAX_NAME_LENGTH];
+            GetClientName(param1, name, sizeof(name));
+            CPrintToChatAll("%s %t", PREFIX, "Player Is Unready", name);
+
+            if (g_bPlayerReady[param1])
+            {
+                g_bPlayerReady[param1] = false;
+                SyncCoreReadyPanel(param1, false);
+            }
+
+            CancelClientMenu(param1);
+            g_iReadyRepromptTicks[param1] = 10;
+        }
+    }
+    else if (action == MenuAction_Cancel && (g_bReadyPhaseActive || g_bHalfReadyActive))
+    {
+        if (!g_bPlayerReady[param1])
+        {
+            g_iReadyRepromptTicks[param1] = 10;
+        }
+    }
+    return 0;
+}
+
+public void Warmod_OnPlayerReady(int client, bool ready)
+{
+    if (client <= 0 || !IsClientInGame(client)) return;
+    if (!g_bReadyPhaseActive && !g_bHalfReadyActive) return;
+
+    if (g_bPlayerReady[client] == ready) return;
+
+    g_bPlayerReady[client] = ready;
+
+    if (ready)
+    {
+        g_iReadyRepromptTicks[client] = 0;
+        CancelClientMenu(client);
+
+        if (g_bHalfReadyActive) CheckAndStartSecondHalf();
+        else CheckAndLaunchKnifeRound();
+    }
+    else
+    {
+        CancelClientMenu(client);
+        g_iReadyRepromptTicks[client] = CAPTAIN_READY_REPROMPT_SECONDS;
+    }
+}
+
+public Action Timer_ReadyCountdownCheck(Handle timer)
+{
+    if (g_bHalfReadyActive && Captains_IsOvertime())
+    {
+        Captains_ClearHalfReady();
+        Captains_SetCoreReadySystem(false);
+
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && !IsFakeClient(i)) CancelClientMenu(i);
+        }
+
+        SetCaptainStatus(CAPTAIN_STATUS_IDLE);
+
+        if (!g_bReadyPhaseActive)
+        {
+            g_hReadyTimer = null;
+            return Plugin_Stop;
+        }
+    }
+
+    bool phaseActive = (g_bReadyPhaseActive || g_bHalfReadyActive);
+
+    if (phaseActive && CheckAllPlayersReady())
+    {
+        if (g_bHalfReadyActive) CheckAndStartSecondHalf();
+        else CheckAndLaunchKnifeRound();
+        g_hReadyTimer = null;
+        return Plugin_Stop;
+    }
+
+    if (g_iReadyCountdown > 0)
+    {
+        g_iReadyCountdown--;
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!phaseActive)
+        {
+            g_iReadyRepromptTicks[i] = 0;
+            g_bReadyPromptShown[i] = false;
+            continue;
+        }
+
+        if (!IsClientInGame(i) || IsFakeClient(i) || GetClientTeam(i) <= 1 || g_bPlayerReady[i])
+        {
+            g_iReadyRepromptTicks[i] = 0;
+            continue;
+        }
+
+        if (!g_bReadyPromptShown[i])
+        {
+            g_iReadyRepromptTicks[i] = CAPTAIN_READY_REPROMPT_SECONDS;
+            ShowCaptainReadyMenu(i);
+            continue;
+        }
+
+        if (g_iReadyRepromptTicks[i] > 0)
+        {
+            g_iReadyRepromptTicks[i]--;
+        }
+
+        if (g_iReadyRepromptTicks[i] <= 0)
+        {
+            g_iReadyRepromptTicks[i] = CAPTAIN_READY_REPROMPT_SECONDS;
+            ShowCaptainReadyMenu(i);
+        }
+    }
+
+    return Plugin_Continue;
+}
+
+bool CheckAllPlayersReady()
+{
+    int required = 0;
+    int ready = 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1)
+        {
+            required++;
+            if (g_bPlayerReady[i]) ready++;
+        }
+    }
+
+    int minReady = (g_cvMinReady != null) ? g_cvMinReady.IntValue : 10;
+
+    if (required < minReady)
+    {
+        return false;
+    }
+
+    return (ready >= required);
+}
+
+void CheckAndLaunchKnifeRound()
+{
+    if (!g_bReadyPhaseActive || g_bKnifeRoundInProgress)
+    {
+        return;
+    }
+
+    if (CheckAllPlayersReady())
+    {
+        g_bReadyPhaseActive = false;
+        StartKnifeRoundDirectly();
+    }
+}
+
+void CheckAndStartSecondHalf()
+{
+    if (!g_bHalfReadyActive)
+    {
+        return;
+    }
+
+    if (CheckAllPlayersReady())
+    {
+        g_bHalfReadyActive = false;
+        Captains_StartSecondHalfGoLive();
+    }
+}
+
+void Captains_StartSecondHalfGoLive()
+{
+    g_bHalfReadyActive = false;
+
+    if (g_hHalfStart != null) { delete g_hHalfStart; g_hHalfStart = null; }
+
+    Captains_SetCoreReadySystem(false);
+
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i)) CancelClientMenu(i);
+    }
+
+    CPrintToChatAll("%s %t", PREFIX, "Half All Ready");
+
+    SetCaptainStatus(CAPTAIN_STATUS_IDLE);
+    Captains_ForceCoreLive();
+}
+
+void Captains_ForceCoreLive()
+{
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_ForceLive") == FeatureStatus_Available)
+    {
+        Warmod_ForceLive();
+        return;
+    }
+
+    ServerCommand("forcestart");
+}
+
+void Captains_ClearHalfReady()
+{
+    bool wasActive = g_bHalfReadyActive;
+    g_bHalfReadyActive = false;
+
+    if (g_hHalfStart != null) { delete g_hHalfStart; g_hHalfStart = null; }
+
+    if (wasActive && !g_bReadyPhaseActive && g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
+}
+
+void StartKnifeRoundDirectly()
+{
+    g_bReadyPhaseActive = false;
+
+    Captains_SetCoreReadySystem(false);
+
+    if (g_hReadyTimer != null)
+    {
+        delete g_hReadyTimer;
+        g_hReadyTimer = null;
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i)) CancelClientMenu(i);
+    }
+
+    g_bKnifeRoundInProgress = true;
+
+    SetCaptainStatus(CAPTAIN_STATUS_KNIFE_ROUND);
+    ServerCommand("ko3");
+}
+
+public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
+{
+    if (g_bCaptainsChosen && !g_bCaptainsPlayed && g_bKnifeRoundInProgress)
+    {
+        int winner = event.GetInt("winner");
+        if (winner == 2 || winner == 3)
+        {
+            g_bKnifeRoundInProgress = false;
+            CreateTimer(2.0, Timer_DelayKnifeVote, winner);
         }
     }
 }
 
-void build_config_path() {
-    BuildPath(Path_SM, g_sConfigPath, sizeof(g_sConfigPath), "configs/warmod_manager/menu_settings.cfg");
-
-    char sDir[PLATFORM_MAX_PATH];
-    BuildPath(Path_SM, sDir, sizeof(sDir), "configs/warmod_manager");
-    if (!DirExists(sDir)) {
-        CreateDirectory(sDir, 511);
-    }
-}
-
-void load_settings() {
-    KeyValues kv = new KeyValues("menu_settings");
-
-    if (!kv.ImportFromFile(g_sConfigPath)) {
-
-        save_settings();
-    } else {
-        g_iMode       = kv.GetNum("mode",       MODE_WARMOD);
-        g_iDiscipline = kv.GetNum("discipline", DISC_5V5);
-        g_iRounds     = kv.GetNum("rounds",     ROUNDS_15);
-
-        if (g_iMode < 0 || g_iMode > 1)
-            g_iMode = MODE_WARMOD;
-        if (g_iDiscipline < 0 || g_iDiscipline > 4)
-            g_iDiscipline = DISC_5V5;
-        if (g_iRounds < 0 || g_iRounds > 3)
-            g_iRounds = ROUNDS_15;
-    }
-
-    delete kv;
-}
-
-void save_settings() 
+public Action Timer_DelayKnifeVote(Handle timer, any winner)
 {
-    KeyValues kv = new KeyValues("menu_settings");
-    kv.SetNum("mode",       g_iMode);
-    kv.SetNum("discipline", g_iDiscipline);
-    kv.SetNum("rounds",     g_iRounds);
+    int captain = 0;
     
-    kv.Rewind();
-    kv.ExportToFile(g_sConfigPath);
+    if (winner == 2 && g_iCaptainT != 0 && IsClientInGame(g_iCaptainT)) captain = g_iCaptainT;
+    else if (winner == 3 && g_iCaptainCT != 0 && IsClientInGame(g_iCaptainCT)) captain = g_iCaptainCT;
     
-    delete kv;
-}
-
-public Action cmd_admin_mode(int client, int args) {
-    if (args < 1) {
-        WM_CReplyToCommand(client, "%t", "Menu_Usage_Mode");
-        return Plugin_Handled;
-    }
-
-    char sArg[8];
-    GetCmdArg(1, sArg, sizeof(sArg));
-    int iValue = StringToInt(sArg);
-
-    if (iValue < 0 || iValue > 1) {
-        WM_CReplyToCommand(client, "%t", "Menu_Invalid_Mode");
-        return Plugin_Handled;
-    }
-
-    g_iMode = iValue;
-    save_settings();
-    apply_menu_settings();
-    WM_CReplyToCommand(client, "%t", "Menu_Mode_Saved", (iValue == MODE_WARMOD) ? "WarMod" : "Mix");
-    return Plugin_Handled;
-}
-
-public Action cmd_admin_discipline(int client, int args) {
-    if (args < 1) {
-        WM_CReplyToCommand(client, "%t", "Menu_Usage_Disc");
-        return Plugin_Handled;
-    }
-
-    char sArg[8];
-    GetCmdArg(1, sArg, sizeof(sArg));
-    int iValue = StringToInt(sArg);
-
-    if (iValue < 0 || iValue > 4) {
-        WM_CReplyToCommand(client, "%t", "Menu_Invalid_Disc");
-        return Plugin_Handled;
-    }
-
-    g_iDiscipline = iValue;
-
-    save_settings();
-    apply_menu_settings();
-    int iPlayers;
-    if (g_iDiscipline == DISC_1V1)
-        iPlayers = 2;
-    else if (g_iDiscipline == DISC_2V2)
-        iPlayers = 4;
-    else if (g_iDiscipline == DISC_3V3)
-        iPlayers = 6;
-    else if (g_iDiscipline == DISC_5V5)
-        iPlayers = 10;
-    else
-        iPlayers = 12;
-    WM_CReplyToCommand(client, "%t", "Menu_Disc_Saved", iPlayers / 2, iPlayers / 2);
-    return Plugin_Handled;
-}
-
-public Action cmd_admin_rounds(int client, int args) {
-    if (args < 1) {
-        WM_CReplyToCommand(client, "%t", "Menu_Usage_Rounds");
-        return Plugin_Handled;
-    }
-
-    char sArg[8];
-    GetCmdArg(1, sArg, sizeof(sArg));
-    int iValue = StringToInt(sArg);
-
-    if (iValue < 0 || iValue > 3) {
-        WM_CReplyToCommand(client, "%t", "Menu_Invalid_Rounds");
-        return Plugin_Handled;
-    }
-
-    g_iRounds = iValue;
-    save_settings();
-    apply_menu_settings();
-
-    int iRnd = (iValue == ROUNDS_15) ? 15 : (iValue == ROUNDS_12) ? 12 : (iValue == ROUNDS_9) ? 9 : 6;
-    WM_CReplyToCommand(client, "%t", "Menu_Rounds_Saved", iRnd);
-    return Plugin_Handled;
-}
-
-public Action cmd_reload_config(int client, int args) {
-    load_settings();
-    apply_menu_settings();
-    WM_CReplyToCommand(client, "%t", "Menu_Reloaded");
-    return Plugin_Handled;
-}
-
-public Action cmd_save_config(int client, int args) {
-    save_settings();
-    WM_CReplyToCommand(client, "%t", "Menu_Saved");
-    return Plugin_Handled;
-}
-
-public Action cmd_show_status(int client, int args) {
-    char sMode[16];
-    strcopy(sMode, sizeof(sMode), (g_iMode == MODE_WARMOD) ? "WarMod" : "Mix");
-
-    char sDisc[8];
-    strcopy(sDisc, sizeof(sDisc), (g_iDiscipline == DISC_1V1) ? "1v1" : (g_iDiscipline == DISC_2V2) ? "2v2" : (g_iDiscipline == DISC_3V3) ? "3v3" : (g_iDiscipline == DISC_5V5) ? "5v5" : "6v6");
-
-    int iRnd = (g_iRounds == ROUNDS_15) ? 15 : (g_iRounds == ROUNDS_12) ? 12 : (g_iRounds == ROUNDS_9) ? 9 : 6;
-
-    WM_CReplyToCommand(client, "%t", "Menu_Status", sMode, sDisc, iRnd);
-    return Plugin_Handled;
-}
-
-stock void WM_CPrintToChat(int client, const char[] format, any ...)
-{
-    if (client > 0 && IsClientInGame(client))
+    if (captain == 0)
     {
-        char buffer[512];
-        SetGlobalTransTarget(client);
-        VFormat(buffer, sizeof(buffer), format, 3);
-        CPrintToChat(client, "%s %s", PREFIX, buffer);
+        for (int i = 1; i <= MaxClients; i++)
+            if (IsClientInGame(i) && GetClientTeam(i) == winner && !IsFakeClient(i)) { captain = i; break; }
+    }
+    
+    if (captain != 0) SetCaptainStatus(CAPTAIN_STATUS_KNIFE_VOTE);
+    if (captain != 0) ShowVoteMenu(captain);
+    else 
+    { 
+        CPrintToChatAll("%s %t", PREFIX, "Match Live On 3"); 
+        ServerCommand("forcestart"); 
+    }
+    
+    return Plugin_Stop;
+}
+
+void ShowVoteMenu(int client)
+{
+    Menu menu = new Menu(Handler_KnifeVote);
+    
+    char buffer[128];
+    Format(buffer, sizeof(buffer), "%T", "Knife Vote Title", client);
+    menu.SetTitle(buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "Knife Vote Option T", client);
+    menu.AddItem("T", buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "Knife Vote Option CT", client);
+    menu.AddItem("CT", buffer);
+    
+    menu.ExitButton = false;
+    CancelClientMenu(client);
+    menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int Handler_KnifeVote(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_Select)
+    {
+        char info[16];
+        menu.GetItem(param2, info, sizeof(info));
+        
+        int client = param1;
+        int clientTeam = GetClientTeam(client);
+        bool shouldSwap = false;
+        
+        if (StrEqual(info, "T") && clientTeam == 3)
+        {
+            shouldSwap = true;
+        }
+        else if (StrEqual(info, "CT") && clientTeam == 2)
+        {
+            shouldSwap = true;
+        }
+        
+        if (shouldSwap)
+        {
+            CPrintToChatAll("%s %t", PREFIX, "Knife Vote Swap Chosen");
+            
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (IsClientInGame(i) && GetClientTeam(i) > 1)
+                {
+                    int otherTeam = (GetClientTeam(i) == 2) ? 3 : 2;
+                    CS_SwitchTeam(i, otherTeam);
+                }
+            }
+            
+            int temp = g_iCaptainT;
+            g_iCaptainT = g_iCaptainCT;
+            g_iCaptainCT = temp;
+        }
+        else
+        {
+            CPrintToChatAll("%s %t", PREFIX, "Knife Vote Stay Chosen");
+        }
+        
+        CreateTimer(2.0, Timer_ForceLive);
+    }
+    else if (action == MenuAction_Cancel)
+    {
+        if (param2 == MenuCancel_Interrupted)
+        {
+            CreateTimer(0.5, Timer_ReopenVoteMenu, param1);
+        }
+        else
+        {
+            CPrintToChatAll("%s %t", PREFIX, "Knife Vote Stay Chosen");
+            CreateTimer(1.0, Timer_ForceLive);
+        }
+    }
+    else if (action == MenuAction_End)
+    {
+        delete menu;
+    }
+    return 0;
+}
+
+public Action Timer_ReopenVoteMenu(Handle timer, any client)
+{
+    if (IsClientInGame(client))
+    {
+        ShowVoteMenu(client);
+    }
+    return Plugin_Stop;
+}
+
+public Action Timer_ForceLive(Handle timer)
+{
+    ForceLiveMatch();
+    return Plugin_Stop;
+}
+
+void ForceLiveMatch()
+{
+    CPrintToChatAll("%s %t", PREFIX, "Match Live On 3");
+    ServerCommand("forcestart");
+}
+
+void ForcePlayerTeamAndSpawn(int client, int team)
+{
+    if (client == 0 || !IsClientInGame(client)) return;
+    if (GetClientTeam(client) != team) CS_SwitchTeam(client, team);
+
+    Captains_SpawnIfDead(client);
+}
+
+/* Captains_SpawnIfDead */
+
+void Captains_SpawnIfDead(int client)
+{
+	if (client <= 0 || !IsClientInGame(client) || GetClientTeam(client) <= 1 || IsPlayerAlive(client))
+		return;
+
+	if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") <= 0)
+	{
+		SetEntProp(client, Prop_Send, "m_iClass", (GetClientTeam(client) == 2) ? 1 : 5);
+	}
+	CS_RespawnPlayer(client);
+}
+
+/* Captains_OpenClassMenuIfDead */
+
+void Captains_OpenClassMenuIfDead(int client)
+{
+    if (client <= 0 || !IsClientInGame(client)) return;
+    if (GetClientTeam(client) <= 1) return;
+    if (IsPlayerAlive(client)) return;
+
+    /* Class */
+
+    KeyValues kv = new KeyValues("data");
+    if (GetClientTeam(client) == 2)
+        ShowVGUIPanel(client, "class_ter", kv, true);
+    else
+        ShowVGUIPanel(client, "class_ct", kv, true);
+    delete kv;
+}
+
+/* Captains_ReleaseUnpickedCaptain */
+
+void Captains_ReleaseUnpickedCaptain(int client)
+{
+    if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client)) return;
+    if (IsPlayerAlive(client)) return;
+    if (GetClientTeam(client) <= 1) return;
+
+    /* Close the class */
+
+    KeyValues kv = new KeyValues("data");
+    ShowVGUIPanel(client, "class_ter", kv, false);
+    ShowVGUIPanel(client, "class_ct",  kv, false);
+    ShowVGUIPanel(client, "team",      kv, false);
+    delete kv;
+
+    /* Back to spectators */
+
+    ChangeClientTeam(client, 1);
+
+    /* Free the captain slot ... */
+
+    if (g_iCaptainT == client)  g_iCaptainT = 0;
+    if (g_iCaptainCT == client) g_iCaptainCT = 0;
+    g_bCaptainsChosen = false;
+
+    if (g_iAutoSelectCountdown <= 0)
+    {
+        g_iAutoSelectCountdown = g_cvCaptainsAutoSelectTime.IntValue;
+    }
+
+    SetCaptainStatus(CAPTAIN_STATUS_SELECTING);
+    CPrintToChatAll("%s %t", PREFIX, "Captain Left Fight");
+}
+
+/* Captains_BeginFightSetup */
+
+void Captains_BeginFightSetup()
+{
+    Captains_OpenClassMenuIfDead(g_iCaptainT);
+    Captains_OpenClassMenuIfDead(g_iCaptainCT);
+
+    if (g_hFightWait != null) { delete g_hFightWait; g_hFightWait = null; }
+    g_iFightWaitTicks = 0;
+    g_hFightWait = CreateTimer(0.5, Timer_DelayStart1v1, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+// ------------------------------------------------------------
+// EXCLUSIVE COORDINATES TP SYSTEM (STATIC POSITIONS)
+// ------------------------------------------------------------
+
+bool GetMapArenaPositions(char[] mapName, float posT[3], float angT[3], float posCT[3], float angCT[3])
+{
+    char path[PLATFORM_MAX_PATH];
+    BuildPath(Path_SM, path, sizeof(path), "configs/warmod_manager/Cpositions.txt");
+    
+    KeyValues kv = new KeyValues("CaptainPositions");
+    if (!kv.ImportFromFile(path))
+    {
+        delete kv;
+        return false;
+    }
+    
+    if (!kv.JumpToKey(mapName))
+    {
+        delete kv;
+        return false;
+    }
+    
+    kv.GetVector("pos_t", posT);
+    kv.GetVector("ang_t", angT);
+    kv.GetVector("pos_ct", posCT);
+    kv.GetVector("ang_ct", angCT);
+    
+    delete kv;
+    return true;
+}
+
+void TeleportSingleCaptain(int client)
+{
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client)) return;
+
+    bool bSeatT;
+    if (client == g_iCaptainT) bSeatT = true;
+    else if (client == g_iCaptainCT) bSeatT = false;
+    else
+    {
+        int team = GetClientTeam(client);
+        if (team != 2 && team != 3) return;
+        bSeatT = (team == 2);
+    }
+
+    char mapName[64];
+    GetCurrentMap(mapName, sizeof(mapName));
+    float posT[3], angT[3], posCT[3], angCT[3];
+
+    if (GetMapArenaPositions(mapName, posT, angT, posCT, angCT))
+    {
+        posT[2] += 30.0;
+        posCT[2] += 30.0;
+        float vZero[3] = {0.0, 0.0, 0.0};
+
+        if (bSeatT)
+        {
+            TeleportEntity(client, posT, angT, vZero);
+        }
+        else
+        {
+            TeleportEntity(client, posCT, angCT, vZero);
+        }
     }
 }
 
-stock void WM_CReplyToCommand(int client, const char[] format, any ...)
+/* KillFightChain */
+
+void KillFightChain()
 {
-    char buffer[512];
-    SetGlobalTransTarget(client);
-    VFormat(buffer, sizeof(buffer), format, 3);
-    CReplyToCommand(client, "%s %s", PREFIX, buffer);
+    if (g_hFight1 != null) { delete g_hFight1; g_hFight1 = null; }
+    if (g_hFight2 != null) { delete g_hFight2; g_hFight2 = null; }
+    if (g_hFight3 != null) { delete g_hFight3; g_hFight3 = null; }
+    if (g_hFight4 != null) { delete g_hFight4; g_hFight4 = null; }
+    if (g_hFightTakeover != null) { delete g_hFightTakeover; g_hFightTakeover = null; }
+    if (g_hFightWait != null) { delete g_hFightWait; g_hFightWait = null; }
+    g_iFightWaitTicks = 0;
 }
 
-bool is_valid_client(int client) {
-    return (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client));
+/* Captains_ScheduleTakeover */
+
+void Captains_ScheduleTakeover()
+{
+    if (!g_bCaptainsModeActive || g_iWinner != 0 || g_iLoser != 0) return;
+
+    KillFightChain();
+    g_b1v1FightLive = false;
+    g_iFightRound = 0;
+
+    g_hFightTakeover = CreateTimer(0.5, Timer_CaptainsTakeover, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_CaptainsTakeover(Handle timer)
+{
+    g_hFightTakeover = null;
+
+    if (!g_bCaptainsModeActive || g_iWinner != 0 || g_iLoser != 0) return Plugin_Stop;
+
+    int seats[2];
+    seats[0] = g_iCaptainT;
+    seats[1] = g_iCaptainCT;
+
+    for (int i = 0; i < 2; i++)
+    {
+        int c = seats[i];
+        if (c <= 0 || !IsClientInGame(c)) continue;
+
+        Captains_SpawnIfDead(c);
+        StripAndGiveKnife(c);
+        CreateTimer(0.1, Timer_ForceMoneyZero, GetClientUserId(c));
+    }
+
+    RealignCaptains();
+    CPrintToChatAll("%s %t", PREFIX, "Captain Replaced");
+
+    if (g_hFightWait != null) { delete g_hFightWait; g_hFightWait = null; }
+    g_iFightWaitTicks = 0;
+    g_hFightWait = CreateTimer(0.5, Timer_DelayStart1v1, _, TIMER_FLAG_NO_MAPCHANGE);
+    return Plugin_Stop;
+}
+
+/* =========================================================================
+ *  3-RESTART COUNTDOWN FOR 1v1 CAPTAIN FIGHT (WARMOD LO3 TIMING)
+ * ========================================================================= */
+
+void Captains_Start1v1Fight()
+{
+    KillFightChain();
+    Captains_SetCoreReadySystem(false);
+    SetCaptainStatus(CAPTAIN_STATUS_FIGHT_RESTART);
+    g_iAutoSelectCountdown = -1;
+    g_b1v1FightLive = false;
+    g_iFightRound = 0;
+    
+    ServerCommand("mp_freezetime 0");
+    
+    g_hFight1 = CreateTimer(1.0, Timer_CaptainRestart1, _, TIMER_FLAG_NO_MAPCHANGE);
+    g_hFight2 = CreateTimer(2.5, Timer_CaptainRestart2, _, TIMER_FLAG_NO_MAPCHANGE);
+    g_hFight3 = CreateTimer(3.5, Timer_CaptainRestart3, _, TIMER_FLAG_NO_MAPCHANGE);
+    g_hFight4 = CreateTimer(4.5, Timer_CaptainFightGoLive, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_CaptainRestart1(Handle timer)
+{
+    g_hFight1 = null;
+    ServerCommand("mp_restartgame 1");
+    ServerCommand("mp_freezetime 3");
+    CPrintToChatAll("%s %t", PREFIX, "Fight On 1");
+    return Plugin_Stop;
+}
+
+public Action Timer_CaptainRestart2(Handle timer)
+{
+    g_hFight2 = null;
+    ServerCommand("mp_restartgame 1");
+    ServerCommand("mp_freezetime 3");
+    CPrintToChatAll("%s %t", PREFIX, "Fight On 2");
+    return Plugin_Stop;
+}
+
+public Action Timer_CaptainRestart3(Handle timer)
+{
+    g_hFight3 = null;
+    ServerCommand("mp_freezetime 5");
+    ServerCommand("mp_restartgame 1");
+    CPrintToChatAll("%s %t", PREFIX, "Fight On 3");
+    return Plugin_Stop;
+}
+
+public Action Timer_CaptainFightGoLive(Handle timer)
+{
+    g_hFight4 = null;
+    g_b1v1FightLive = true;
+    SetCaptainStatus(CAPTAIN_STATUS_FIGHT_LIVE);
+    CPrintToChatAll("%s %t", PREFIX, "Battle Begin");
+    return Plugin_Stop;
+}
+
+public Action Command_CPos(int client, int args)
+{
+    if (client == 0 || !IsClientInGame(client)) return Plugin_Handled;
+    
+    Menu_CPos(client);
+    return Plugin_Handled;
+}
+
+void Menu_CPos(int client)
+{
+    Menu menu = new Menu(Handler_CPos);
+    
+    char buffer[128];
+    Format(buffer, sizeof(buffer), "%T", "Captain Fight Positions", client);
+    menu.SetTitle(buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "Add CT position fight", client, g_bSetCT ? "SET" : "NOT SET");
+    menu.AddItem("ct", buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "Add T position fight", client, g_bSetT ? "SET" : "NOT SET");
+    menu.AddItem("t", buffer);
+    
+    Format(buffer, sizeof(buffer), "%T", "Save", client);
+    menu.AddItem("save", buffer);
+    
+    menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int Handler_CPos(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_Select)
+    {
+        char info[32];
+        menu.GetItem(param2, info, sizeof(info));
+        
+        if (StrEqual(info, "ct"))
+        {
+            GetClientAbsOrigin(param1, g_fSetPosCT);
+            GetClientEyeAngles(param1, g_fSetAngCT);
+            g_bSetCT = true;
+            CPrintToChat(param1, "%s %T", PREFIX, "CT position saved temporarily", param1);
+            Menu_CPos(param1);
+        }
+        else if (StrEqual(info, "t"))
+        {
+            GetClientAbsOrigin(param1, g_fSetPosT);
+            GetClientEyeAngles(param1, g_fSetAngT);
+            g_bSetT = true;
+            CPrintToChat(param1, "%s %T", PREFIX, "T position saved temporarily", param1);
+            Menu_CPos(param1);
+        }
+        else if (StrEqual(info, "save"))
+        {
+            if (!g_bSetCT || !g_bSetT)
+            {
+                CPrintToChat(param1, "%s %T", PREFIX, "Must set both CT and T positions", param1);
+                Menu_CPos(param1);
+                return 0;
+            }
+            
+            char mapName[64];
+            GetCurrentMap(mapName, sizeof(mapName));
+            
+            char dir[PLATFORM_MAX_PATH];
+            BuildPath(Path_SM, dir, sizeof(dir), "configs/warmod_manager");
+            if (!DirExists(dir))
+            {
+                CreateDirectory(dir, 511);
+            }
+
+            char path[PLATFORM_MAX_PATH];
+            BuildPath(Path_SM, path, sizeof(path), "configs/warmod_manager/Cpositions.txt");
+            
+            KeyValues kv = new KeyValues("CaptainPositions");
+            kv.ImportFromFile(path);
+            
+            kv.JumpToKey(mapName, true);
+            kv.SetVector("pos_t", g_fSetPosT);
+            kv.SetVector("ang_t", g_fSetAngT);
+            kv.SetVector("pos_ct", g_fSetPosCT);
+            kv.SetVector("ang_ct", g_fSetAngCT);
+            
+            kv.Rewind();
+            kv.ExportToFile(path);
+            delete kv;
+            
+            g_bSetCT = false;
+            g_bSetT = false;
+            
+            CPrintToChat(param1, "%s %T", PREFIX, "Saved captain fight positions for map", param1, mapName);
+        }
+    }
+    else if (action == MenuAction_End)
+    {
+        delete menu;
+    }
+    return 0;
 }
