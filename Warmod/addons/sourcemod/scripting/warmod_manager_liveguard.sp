@@ -1,0 +1,297 @@
+#pragma semicolon 1
+
+#include <sourcemod>
+#include <sdktools>
+#include <cstrike>
+#include <clientmod>
+#include <clientmod/multicolors>
+
+#pragma newdecls required
+
+#define PLUGIN_VERSION "1.4.9"
+
+/* Chat prefix */
+
+#define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
+
+native int Warmod_CancelHalfAutoLive();
+
+public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
+{
+	MarkNativeAsOptional("Warmod_CancelHalfAutoLive");
+	return APLRes_Success;
+}
+
+public Plugin myinfo =
+{
+	name = "WarMod Manager - Live Guard",
+	author = "Woobbie",
+	description = "Halftime AFK countdown, kick/ban and auto-live handoff for WarMod",
+	version = PLUGIN_VERSION,
+	url = "https://github.com/Woobb1e"
+};
+
+ConVar g_cvEnable;
+ConVar g_cvTime;
+ConVar g_cvBanTime;
+ConVar g_cvShowCounter;
+
+Handle g_hCheckTimer = INVALID_HANDLE;
+int g_iTicks[MAXPLAYERS + 1];
+int g_iElapsed = 0;
+bool g_bKickedThisHalf = false;
+
+public void OnPluginStart()
+{
+	LoadTranslations("warmod_manager/liveguard");
+
+	g_cvEnable = CreateConVar("wm_liveguard_enable", "1", "Enable/disable LiveGuard halftime management", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_cvTime = CreateConVar("wm_liveguard_time", "30", "Countdown seconds before kick/ban for unpicked players", FCVAR_NOTIFY, true, 5.0, true, 120.0);
+	g_cvBanTime = CreateConVar("wm_liveguard_ban_time", "0", "0 = kick only, >0 = ban duration in minutes", FCVAR_NOTIFY, true, 0.0, true, 10080.0);
+	g_cvShowCounter = CreateConVar("wm_liveguard_show_counter", "1", "Show on-screen countdown panel to unpicked players (1 = on, 0 = off)", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+}
+
+public void OnMapStart()
+{
+	StopCheck();
+	ResetState();
+}
+
+public void OnClientDisconnect(int client)
+{
+	if (client > 0 && client <= MaxClients)
+	{
+		g_iTicks[client] = 0;
+	}
+}
+
+public void OnHalfTime()
+{
+	ResetState();
+	StopCheck();
+	if (g_cvEnable.BoolValue)
+	{
+		g_hCheckTimer = CreateTimer(1.0, Timer_LiveGuardCheck, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+	}
+}
+
+public void OnLiveOn3()
+{
+	StopCheck();
+	ResetState();
+}
+
+public void OnResetMatch()
+{
+	StopCheck();
+	ResetState();
+}
+
+public void OnResetHalf()
+{
+	StopCheck();
+	ResetState();
+}
+
+public void Warmod_OnMatchCancelled()
+{
+	StopCheck();
+	ResetState();
+}
+
+public void Warmod_OnLiveStarting()
+{
+	StopCheck();
+	ResetState();
+}
+
+public void Warmod_OnWarmup()
+{
+	StopCheck();
+	ResetState();
+}
+
+public Action Timer_LiveGuardCheck(Handle timer)
+{
+	if (!g_cvEnable.BoolValue)
+	{
+		g_hCheckTimer = INVALID_HANDLE;
+		ResetState();
+		return Plugin_Stop;
+	}
+
+	g_iElapsed++;
+
+	int limit = g_cvTime.IntValue;
+	if (limit < 5)
+	{
+		limit = 5;
+	}
+	if (limit > 120)
+	{
+		limit = 120;
+	}
+
+	int waitingCount = 0;
+
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		if (!IsClientInGame(i) || IsFakeClient(i) || IsClientSourceTV(i))
+		{
+			continue;
+		}
+		if (GetClientTeam(i) <= 1)
+		{
+			g_iTicks[i] = 0;
+			continue;
+		}
+
+		bool waiting = IsWaitingForClass(i);
+		if (!waiting)
+		{
+			if (g_iTicks[i] > 0)
+			{
+				g_iTicks[i] = 0;
+				
+				if (g_cvShowCounter.BoolValue)
+				{
+					SetGlobalTransTarget(i);
+					char ok[64];
+					Format(ok, sizeof(ok), "%t", "LiveGuard_Respawned");
+					Panel panel = new Panel();
+					SetPanelTitle(panel, ok);
+					SendPanelToClient(panel, i, Handler_DoNothing, 2);
+					delete panel;
+				}
+			}
+			continue;
+		}
+
+		waitingCount++;
+		g_iTicks[i]++;
+
+		int remaining = limit - g_iTicks[i];
+		if (remaining <= 0)
+		{
+			EnforceAction(i);
+			g_iTicks[i] = 0;
+		}
+		else
+		{
+			if (g_cvShowCounter.BoolValue)
+			{
+				SetGlobalTransTarget(i);
+				char title[64];
+				Format(title, sizeof(title), "%t", "LiveGuard_Panel_Title", remaining);
+
+				Panel panel = new Panel();
+				SetPanelTitle(panel, title);
+				SendPanelToClient(panel, i, Handler_DoNothing, 1);
+				delete panel;
+			}
+		}
+	}
+
+	if (waitingCount == 0)
+	{
+		if (g_iElapsed > 2)
+		{
+			g_hCheckTimer = INVALID_HANDLE;
+			return Plugin_Stop;
+		}
+		return Plugin_Continue;
+	}
+
+	return Plugin_Continue;
+}
+
+bool IsWaitingForClass(int client)
+{
+	if (!IsClientInGame(client) || IsFakeClient(client))
+	{
+		return false;
+	}
+	if (IsPlayerAlive(client))
+	{
+		return false;
+	}
+	if (!HasEntProp(client, Prop_Send, "m_iClass"))
+	{
+		return true;
+	}
+	if (GetEntProp(client, Prop_Send, "m_iClass") != 0)
+	{
+		return false;
+	}
+	return true;
+}
+
+void EnforceAction(int client)
+{
+	char name[MAX_NAME_LENGTH];
+	GetClientName(client, name, sizeof(name));
+
+	int banMinutes = g_cvBanTime.IntValue;
+	if (banMinutes > 0)
+	{
+		char banReason[128];
+		SetGlobalTransTarget(client);
+		Format(banReason, sizeof(banReason), "%t", "LiveGuard_Ban_Reason");
+		LogAction(-1, client, "\"liveguard_ban\" (player \"%L\") (minutes \"%d\")", client, banMinutes);
+		BanClient(client, banMinutes, BANFLAG_AUTO, banReason, banReason, "LiveGuard");
+		WM_CPrintToChatAll("%t", "LiveGuard_Ban_Broadcast", name, banMinutes);
+	}
+	else
+	{
+		char kickReason[128];
+		SetGlobalTransTarget(client);
+		Format(kickReason, sizeof(kickReason), "%t", "LiveGuard_Kick_Reason");
+		LogAction(-1, client, "\"liveguard_kick\" (player \"%L\")", client);
+		KickClient(client, "%s", kickReason);
+		WM_CPrintToChatAll("%t", "LiveGuard_Kick_Broadcast", name);
+	}
+
+	if (GetFeatureStatus(FeatureType_Native, "Warmod_CancelHalfAutoLive") == FeatureStatus_Available)
+	{
+		Warmod_CancelHalfAutoLive();
+	}
+	g_bKickedThisHalf = true;
+}
+
+void StopCheck()
+{
+	if (g_hCheckTimer != INVALID_HANDLE)
+	{
+		KillTimer(g_hCheckTimer);
+		g_hCheckTimer = INVALID_HANDLE;
+	}
+}
+
+void ResetState()
+{
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		g_iTicks[i] = 0;
+	}
+	g_iElapsed = 0;
+	g_bKickedThisHalf = false;
+}
+
+stock void WM_CPrintToChatAll(const char[] format, any ...)
+{
+	char buffer[512];
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		if (IsClientInGame(i) && !IsFakeClient(i))
+		{
+			SetGlobalTransTarget(i);
+			VFormat(buffer, sizeof(buffer), format, 2);
+			CPrintToChat(i, "%s %s", PREFIX, buffer);
+		}
+	}
+}
+
+public int Handler_DoNothing(Menu menu, MenuAction action, int param1, int param2)
+{
+	return 0;
+}
