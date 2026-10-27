@@ -1,4 +1,4 @@
-# WarMod & WarMod Manager `1.9.2`
+# WarMod & WarMod Manager `1.9.6`
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
@@ -213,8 +213,16 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_captains_auto_select_time` | `30` | Time for Auto select Captains |
 | `wm_replace_allow_ask` | `1` | Allow to replace Spectator |
 | `wm_endmatch_votemap` | `1` | vote for the next map at the end of a match |
-| `wm_endmatch_vote_time` | `45` | End Vote Timer | 
-| `wm_spawn_protection` | `5` | Warmup Spawn Protection Seconds and 0 Disable| 
+| `wm_endmatch_vote_time` | `30` | End Vote Timer |
+| `wm_endmatch_exclude_recent` | `3` | Recently played maps to exclude from the end-match vote |
+| `wm_advert_enable` | `1` | Enable warmup/live advertisements |
+| `wm_advert_interval` | `120` | Seconds between advertisements |
+| `wm_autoreset_enable` | `1` | Enable map reset when the server is empty |
+| `wm_autoreset_map` | `aim_ak` | Map to switch to when the server is empty |
+| `wm_autoreset_delay` | `60` | Empty-server delay before changing maps |
+| `wm_autoreset_ignore_bots` | `1` | Ignore bots and SourceTV when checking if the server is empty |
+| `wm_autoreset_cancel_match` | `1` | Cancel an active match before auto-resetting |
+| `wm_spawn_protection` | `3` | Warmup Spawn Protection Seconds and 0 Disable| 
 
 
 ### Files & Internal
