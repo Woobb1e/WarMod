@@ -1,7 +1,0 @@
-"Advertisements"
-{
-	"1"
-	{
-		"text"		"{green}★ === {teamcolor}[ LA.NOIRE ] {green}=== ★\n{green}► {white}Match is LIVE! Good Luck & Have Fun!"
-	}
-}
