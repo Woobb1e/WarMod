@@ -40,7 +40,7 @@ public Plugin myinfo =
     name = "Warmod damage info",
     author = "Woobbie",
     description = "Displays damage info during live competitive match rounds (first half, second half and overtime)",
-    version = "3.3.4",
+    version = "3.3.5",
     url = "https://github.com/Woobb1e"
 
 };
