@@ -5,7 +5,7 @@
 #include <sdktools>
 
 // Definitions & Constants
-#define PLUGIN_VERSION      "1.3.6"
+#define PLUGIN_VERSION      "1.3.7"
 #define WM_STATUS_LIVE_1    5
 #define WM_STATUS_LIVE_2    8
 
