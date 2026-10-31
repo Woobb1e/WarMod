@@ -53,8 +53,8 @@
 // 4 = drafting, 5 = ready check, 6 = knife round, 7 = knife vote.
 // 8 = halftime ready.
 
-#define WM_VERSION "1.9.6"
-#define WM_DESCRIPTION "An automative service for CS:S V34 competitive matches, developed Woobie & Kam"
+#define WM_VERSION "1.9.8"
+#define WM_DESCRIPTION "An automative service for CS:S V34 competitive matches, developed Woobbie & @kam.moh"
 
 
 /*********************************************************
@@ -89,6 +89,7 @@ native int Warmod_CancelHalfAutoLive();
 native bool Warmod_IsOvertime();
 native int Warmod_GetLoserTeam();
 native int Warmod_GetCaptainStatus();
+native bool Warmod_ShowInfo(int client);
 
 
 /*********************************************************
@@ -233,7 +234,7 @@ stock void CS_SwapTeams()
 	}
 }
 
-//Swap all players without killing them using CS_SwitchTeam.
+// Swap all players to opposite team, relocate them to new team spawn and assign proper team models
 stock void CS_SwapTeamsChoice()
 {
 	for (int i = 1; i <= MaxClients; i++)
@@ -246,10 +247,54 @@ stock void CS_SwapTeamsChoice()
 			int other_team = GetOtherTeam(GetClientTeam(i));
 			CS_SwitchTeam(i, other_team);
 
-			if (IsFakeClient(i))
+			// Strip weapons before relocation
+			for (int slot = 0; slot < 5; slot++)
 			{
-				CS_RespawnPlayer(i);
+				int w = -1;
+				while ((w = GetPlayerWeaponSlot(i, slot)) != -1)
+				{
+					RemovePlayerItem(i, w);
+					AcceptEntityInput(w, "Kill");
+				}
 			}
+
+			// Force In-Game joining state and valid class index so the engine never blocks spawn
+			if (HasEntProp(i, Prop_Send, "m_iJoiningState"))
+			{
+				SetEntProp(i, Prop_Send, "m_iJoiningState", 0);
+			}
+
+			int classId = 1;
+			if (HasEntProp(i, Prop_Send, "m_iClass"))
+			{
+				classId = GetEntProp(i, Prop_Send, "m_iClass");
+				if (classId < 1 || classId > 4)
+				{
+					classId = 1;
+				}
+				SetEntProp(i, Prop_Send, "m_iClass", classId);
+			}
+
+			// Set new team playermodel
+			if (other_team == TERRORIST_TEAM)
+			{
+				if (!IsModelPrecached("models/player/t_phoenix.mdl"))
+				{
+					PrecacheModel("models/player/t_phoenix.mdl", true);
+				}
+				SetEntityModel(i, "models/player/t_phoenix.mdl");
+			}
+			else if (other_team == COUNTER_TERRORIST_TEAM)
+			{
+				if (!IsModelPrecached("models/player/ct_urban.mdl"))
+				{
+					PrecacheModel("models/player/ct_urban.mdl", true);
+				}
+				SetEntityModel(i, "models/player/ct_urban.mdl");
+			}
+
+			// Physically move and respawn the player in their new team spawn
+			CS_RespawnPlayer(i);
 		}
 	}
 }
