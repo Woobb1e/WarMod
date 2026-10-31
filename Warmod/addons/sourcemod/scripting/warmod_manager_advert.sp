@@ -17,6 +17,7 @@ public Plugin myinfo =
 
 ConVar g_cvEnable;
 ConVar g_cvInterval;
+ConVar g_cvCaptainStatus;
 
 Handle g_hTimer = null;
 Handle g_hPrintTimer = null;
@@ -29,6 +30,7 @@ int g_iCurrentAdWarmup = 0;
 int g_iCurrentAdMatch = 0;
 
 bool g_bIsMatchLive = false;
+bool g_bCaptainFightActive = false;
 float g_fCurrentInterval = 0.0;
 
 public void OnPluginStart()
@@ -44,6 +46,12 @@ public void OnPluginStart()
 	{
 		cvStatus.AddChangeHook(OnWMStatusChanged);
 	}
+
+	g_cvCaptainStatus = FindConVar("wm_captain_status");
+	if (g_cvCaptainStatus != null)
+	{
+		g_cvCaptainStatus.AddChangeHook(OnCaptainStatusChanged);
+	}
 	
 	g_alAdsWarmup = new ArrayList(ByteCountToCells(1024));
 	g_alAdsMatch = new ArrayList(ByteCountToCells(1024));
@@ -53,6 +61,7 @@ public void OnPluginStart()
 	RegAdminCmd("sm_testad", Command_TestAd, ADMFLAG_CONFIG, "Immediately print the next advertisement (for testing)");
 	
 	CheckMatchLiveStatus();
+	CheckCaptainFightStatus();
 	LoadAds();
 	StartTimer();
 }
@@ -77,8 +86,23 @@ public void OnPluginEnd()
 public void OnMapStart()
 {
 	CheckMatchLiveStatus();
+	CheckCaptainFightStatus();
 	LoadAds();
 	StartTimer();
+}
+
+public void OnAllPluginsLoaded()
+{
+	if (g_cvCaptainStatus == null)
+	{
+		g_cvCaptainStatus = FindConVar("wm_captain_status");
+		if (g_cvCaptainStatus != null)
+		{
+			g_cvCaptainStatus.AddChangeHook(OnCaptainStatusChanged);
+		}
+	}
+
+	CheckCaptainFightStatus();
 }
 
 public void OnMapEnd()
@@ -100,6 +124,7 @@ public void OnMapEnd()
 public void OnConfigsExecuted()
 {
 	CheckMatchLiveStatus();
+	CheckCaptainFightStatus();
 	LoadAds();
 	StartTimer();
 }
@@ -121,6 +146,40 @@ public void OnWMStatusChanged(ConVar convar, const char[] oldValue, const char[]
 	else if (!g_bIsMatchLive && wasLive)
 	{
 		g_iCurrentAdWarmup = 0;
+	}
+}
+
+public void OnCaptainStatusChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+	SetCaptainFightStatus(StringToInt(newValue));
+}
+
+void CheckCaptainFightStatus()
+{
+	if (g_cvCaptainStatus == null)
+	{
+		g_cvCaptainStatus = FindConVar("wm_captain_status");
+	}
+
+	if (g_cvCaptainStatus != null)
+	{
+		SetCaptainFightStatus(g_cvCaptainStatus.IntValue);
+	}
+}
+
+void SetCaptainFightStatus(int status)
+{
+	bool wasCaptainFightActive = g_bCaptainFightActive;
+	g_bCaptainFightActive = (status == 2 || status == 3);
+
+	if (g_bCaptainFightActive && !wasCaptainFightActive)
+	{
+		g_alPrintQueue.Clear();
+		if (g_hPrintTimer != null)
+		{
+			KillTimer(g_hPrintTimer);
+			g_hPrintTimer = null;
+		}
 	}
 }
 
@@ -301,6 +360,12 @@ int GetRealClientCount()
 
 public Action Timer_Advert(Handle hTimer, any data)
 {
+	CheckCaptainFightStatus();
+	if (g_bCaptainFightActive)
+	{
+		return Plugin_Continue;
+	}
+
 	if (GetRealClientCount() == 0)
 	{
 		return Plugin_Continue;
@@ -312,7 +377,8 @@ public Action Timer_Advert(Handle hTimer, any data)
 
 void PrintNextAdvert()
 {
-	if (!g_cvEnable.BoolValue)
+	CheckCaptainFightStatus();
+	if (!g_cvEnable.BoolValue || g_bCaptainFightActive)
 	{
 		return;
 	}
@@ -403,6 +469,14 @@ void ProcessPrintQueue()
 
 public Action Timer_PrintQueue(Handle timer, any data)
 {
+	CheckCaptainFightStatus();
+	if (g_bCaptainFightActive)
+	{
+		g_alPrintQueue.Clear();
+		g_hPrintTimer = null;
+		return Plugin_Stop;
+	}
+
 	if (g_alPrintQueue.Length == 0)
 	{
 		g_hPrintTimer = null;
