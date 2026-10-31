@@ -1,4 +1,4 @@
-# WarMod & WarMod Manager `1.9.6`
+# WarMod & WarMod Manager `1.9.8`
 
 > Competitive match plugin for Counter-Strike: Source v34.
 
@@ -8,7 +8,7 @@
 | ClientMod API | required (`clientmod` + `multicolors` includes for chat colors) |
 | Game | `CS:S V34 Vanilla`   `CS:S ClientMod` |
 
-Copy the `Warmod - woobbie` folder content into `cstrike/`.
+Copy the `Warmod` folder content into `cstrike/`.
 
 ---
 
@@ -28,6 +28,7 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |   |   |   |
     |   |-- scripting/
     |   |   |-- warmod.sp
+    |   |   |-- warmod_manager_helper.sp
     |   |   |-- warmod_manager_menu.sp 
     |   |   |-- warmod_manager_hostname.sp 
     |   |   |-- warmod_manager_liveguard.sp 
@@ -43,6 +44,7 @@ Copy the `Warmod - woobbie` folder content into `cstrike/`.
     |       |-- warmod.phrases.txt
     |       |-- warmod_manager/hostname.txt
     |       |-- warmod_manager/liveguard.txt
+    |       |-- warmod_manager/helper.txt
     |       |-- warmod_manager/menus.txt
     |       |-- warmod_manager/captain.txt
     |       |-- warmod_manager/ask.txt
@@ -139,6 +141,8 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_overtime_max_rounds` | `3` | Overtime rounds |
 | `wm_overtime_start_money` | `10000` | Overtime money |
 | `wm_match_config` | `warmod/ruleset_mr15.cfg` | Match config file |
+| `wm_endmatch_ms_delay` | `3.0` | Seconds to wait after match end before resetting |
+
 
 ### Halftime / Ready
 
@@ -148,7 +152,6 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_half_auto_live` | `1` / `0` (`ruleset_global.cfg`) | Auto-LO3 after swap once all players respawned (modes `0`/`1` only) |
 | `wm_auto_swap` | `1` | Swap at halftime |
 | `wm_auto_swap_delay` | `3` | Seconds before swap |
-| `wm_half_delay` | `1` | Restart seconds (below swap delay) |
 | `wm_liveguard_enable` | `1` | Halftime AFK kick |
 | `wm_liveguard_time` | `20` | Seconds before kick |
 | `wm_liveguard_ban_time` | `0` | `0` kick only, else ban minutes |
@@ -214,7 +217,7 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_replace_allow_ask` | `1` | Allow to replace Spectator |
 | `wm_endmatch_votemap` | `1` | vote for the next map at the end of a match |
 | `wm_endmatch_vote_time` | `30` | End Vote Timer |
-| `wm_endmatch_exclude_recent` | `3` | Recently played maps to exclude from the end-match vote |
+| `wm_endmatch_exclude_recent` | `4` | Recently played maps to exclude from the end-match vote |
 | `wm_advert_enable` | `1` | Enable warmup/live advertisements |
 | `wm_advert_interval` | `120` | Seconds between advertisements |
 | `wm_autoreset_enable` | `1` | Enable map reset when the server is empty |
@@ -237,8 +240,6 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_ct_score` | `0` | CT score (auto) |
 | `wm_t` | `Terrorists` | Starting T name (auto) |
 | `wm_ct` | `Counter-Terrorists` | Starting CT name (auto) |
-| `wm_table_name` | `wm_results` | MySQL table |
-| `wm_upload_results` | `0` | MySQL upload |
 | `wm_stats_enabled` | `1` | Stats logging (`0` in shipped `on_map_load.cfg`) |
 | `wm_stats_method` | `2` | `0` udp, `1` file, `2` both |
 | `wm_stats_trace` | `0` | Log player positions |
