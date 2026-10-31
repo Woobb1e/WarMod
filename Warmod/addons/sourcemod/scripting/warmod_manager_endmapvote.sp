@@ -8,7 +8,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "4.0"
+#define PLUGIN_VERSION "4.1"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 #define NUM_VOTE_MAPS 4
