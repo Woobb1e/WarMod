@@ -2,6 +2,7 @@
 
 #include <sourcemod>
 #include <sdktools>
+#include <sdkhooks>
 #include <cstrike>
 #include <clientmod>
 #include <clientmod/multicolors>
@@ -137,6 +138,10 @@ public void OnPluginStart()
     g_cvHalfReady = CreateConVar("wm_captain_half_ready", "1", "Show the captains ready panel during halftime/overtime breaks (1 = on, 0 = off)", FCVAR_NONE, true, 0.0, true, 1.0);
     
     AddCommandListener(Command_JoinTeam, "jointeam");
+    AddCommandListener(Command_SpectateGuard, "spectate");
+    AddCommandListener(Command_CaptainSuicide, "kill");
+    AddCommandListener(Command_CaptainSuicide, "explode");
+    AddCommandListener(Command_CaptainBuy, "buy");
     AddCommandListener(Command_Say, "say");
     AddCommandListener(Command_Say, "say_team");
     AddCommandListener(Command_AdminCancelMatch, "cancelmatch");
@@ -150,6 +155,16 @@ public void OnPluginStart()
     HookEvent("player_team", Event_PlayerTeam, EventHookMode_Pre);
     HookEvent("round_start", Event_RoundStart, EventHookMode_PostNoCopy);
     HookEvent("round_end", Event_RoundEnd);
+
+    ServerCommand("mp_fadetoblack 0");
+
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (IsClientInGame(client))
+        {
+            SDKHook(client, SDKHook_WeaponCanUse, Hook_CaptainWeaponCanUse);
+        }
+    }
     
     AddCommandListener(Command_JoinClass, "joinclass");
     
@@ -225,7 +240,6 @@ void Captains_ResetState()
     g_bHalfReadyActive = false;
     if (g_cvCaptainsFightActive != null) g_cvCaptainsFightActive.BoolValue = false;
     SetCaptainStatus(CAPTAIN_STATUS_IDLE);
-    
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i) && !IsFakeClient(i))
@@ -258,7 +272,6 @@ bool Captains_HandleCaptainAbandon(int client)
     if (client != g_iCaptainT && client != g_iCaptainCT) return false;
 
     int seatTeam = (client == g_iCaptainT) ? 2 : 3;
-
     KillFightChain();
     if (g_hFightTakeover != null) { delete g_hFightTakeover; g_hFightTakeover = null; }
     g_b1v1FightLive = false;
@@ -295,10 +308,53 @@ bool Captains_HandleCaptainAbandon(int client)
 
 public void OnClientPutInServer(int client)
 {
+    SDKHook(client, SDKHook_WeaponCanUse, Hook_CaptainWeaponCanUse);
     g_bPlayerReady[client] = false;
     g_bReadyPromptShown[client] = false;
     g_iReadyRepromptTicks[client] = 0;
     CheckCaptainActivation();
+}
+
+public Action Hook_CaptainWeaponCanUse(int client, int weapon)
+{
+    if (g_bCaptainsModeActive && g_iWinner == 0 && g_iLoser == 0 &&
+        (client == g_iCaptainT || client == g_iCaptainCT))
+    {
+        char classname[64];
+        if (!IsValidEntity(weapon) || !GetEntityClassname(weapon, classname, sizeof(classname)) ||
+            (!StrEqual(classname, "weapon_knife") && !StrEqual(classname, "weapon_c4")))
+        {
+            return Plugin_Handled;
+        }
+    }
+
+    return Plugin_Continue;
+}
+
+public Action Command_CaptainBuy(int client, const char[] command, int args)
+{
+    if (g_bCaptainsModeActive && g_iWinner == 0 && g_iLoser == 0)
+    {
+        return Plugin_Handled;
+    }
+
+    return Plugin_Continue;
+}
+
+public Action Command_CaptainSuicide(int client, const char[] command, int args)
+{
+    if (client > 0 && IsClientInGame(client) && g_bCaptainsModeActive &&
+        !g_b1v1FightLive && g_iWinner == 0 && g_iLoser == 0 &&
+        (client == g_iCaptainT || client == g_iCaptainCT))
+    {
+        char translation[32];
+        strcopy(translation, sizeof(translation),
+            client == g_iCaptainT ? "Captain T Switch Spec" : "Captain CT Switch Spec");
+        CPrintToChat(client, "%s %T", PREFIX, translation, client);
+        return Plugin_Handled;
+    }
+
+    return Plugin_Continue;
 }
 
 void CheckCaptainActivation()
@@ -541,20 +597,28 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
         
     if (!g_bCaptainsModeActive && !(g_bCaptainsChosen && !g_bCaptainsPlayed))
         return Plugin_Continue;
-        
-    if ((g_iWinner != 0 || g_iLoser != 0) && (client == g_iCaptainT || client == g_iCaptainCT))
-    {
-        if (g_bCaptainsModeActive)
-            CPrintToChat(client, "%s %T", PREFIX, "Cannot change team", client);
-        return Plugin_Stop;
-    }
-        
+
     char sTeam[16];
     GetCmdArg(1, sTeam, sizeof(sTeam));
     int team = StringToInt(sTeam);
 
     if (StrEqual(sTeam, "auto", false) || StrEqual(sTeam, "0") || StrEqual(sTeam, "5") || team == 0 || team == 5)
     {
+        return Plugin_Stop;
+    }
+
+    if (g_bCaptainsModeActive && g_iWinner == 0 && g_iLoser == 0 &&
+        (client == g_iCaptainT || client == g_iCaptainCT))
+    {
+        if (team == 1)
+        {
+            return Plugin_Continue;
+        }
+
+        char translation[32];
+        strcopy(translation, sizeof(translation),
+            client == g_iCaptainT ? "Captain T Switch Spec" : "Captain CT Switch Spec");
+        CPrintToChat(client, "%s %T", PREFIX, translation, client);
         return Plugin_Stop;
     }
 
@@ -568,21 +632,8 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
         return Plugin_Continue;
     }
     
-    if (client == g_iCaptainT && team == 3)
-    {
-        CPrintToChat(client, "%s %T", PREFIX, "Captain T Switch Spec", client);
-        return Plugin_Stop;
-    }
-    if (client == g_iCaptainCT && team == 2)
-    {
-        CPrintToChat(client, "%s %T", PREFIX, "Captain CT Switch Spec", client);
-        return Plugin_Stop;
-    }
-    
     if (team == 1)
     {
-        if (g_iAutoSelectCountdown != -1 && (g_iCaptainT == client || g_iCaptainCT == client))
-            return Plugin_Stop;
         return Plugin_Continue;
     }
     
@@ -612,9 +663,48 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
     return Plugin_Continue;
 }
 
+/* Blocks the console 'spectate' command (Esc menu) as an escape hatch while
+   the captains system owns the server (selecting/fight 1-3, draft 4, ready 5,
+   knife 6/7). Active players cannot bail out mid-phase; true spectators are
+   unaffected. Fight-phase captains keep their deliberate 'jointeam 1'
+   allowance - the takeover chain handles their replacement. */
+public Action Command_SpectateGuard(int client, const char[] command, int args)
+{
+    if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client))
+        return Plugin_Continue;
+
+    if (!g_cvCaptainsMod.BoolValue)
+        return Plugin_Continue;
+
+    if (!g_bCaptainsModeActive && !(g_bCaptainsChosen && !g_bCaptainsPlayed))
+        return Plugin_Continue;
+
+    if (GetClientTeam(client) > 1)
+    {
+        if (g_bCaptainsModeActive && g_iWinner == 0 && g_iLoser == 0
+            && (client == g_iCaptainT || client == g_iCaptainCT))
+        {
+            return Plugin_Continue;
+        }
+
+        CPrintToChat(client, "%s %T", PREFIX, "Cannot change team", client);
+        return Plugin_Stop;
+    }
+
+    return Plugin_Continue;
+}
+
 public Action Command_JoinClass(int client, const char[] command, int args)
 {
-    if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1)
+    int capStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+
+    /* Only phases owned by the captains system (selecting/fight/draft/ready/knife)
+       may auto-respawn after a class pick. During plain live rounds (IDLE) a late
+       joiner must never be respawned mid-round: the helper stores the choice and
+       applies it at the next round start. */
+
+    if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1
+        && capStatus != CAPTAIN_STATUS_IDLE)
     {
         CreateTimer(0.2, Timer_RespawnOnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
     }
@@ -623,6 +713,11 @@ public Action Command_JoinClass(int client, const char[] command, int args)
 
 public Action Timer_RespawnOnClassChosen(Handle timer, any userid)
 {
+    if ((g_cvCaptainStatus != null ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE) == CAPTAIN_STATUS_IDLE)
+    {
+        return Plugin_Stop;
+    }
+
     int client = GetClientOfUserId(userid);
     if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1)
     {
@@ -633,6 +728,41 @@ public Action Timer_RespawnOnClassChosen(Handle timer, any userid)
 
 public Action Command_Say(int client, const char[] command, int args)
 {
+    if (client <= 0 || !IsClientInGame(client) || (!g_bReadyPhaseActive && !g_bHalfReadyActive))
+    {
+        return Plugin_Continue;
+    }
+
+    char text[32];
+    GetCmdArg(1, text, sizeof(text));
+    StripQuotes(text);
+
+    if (StrEqual(text, "!ready", false) || StrEqual(text, "!r", false)
+        || StrEqual(text, "/ready", false) || StrEqual(text, "/r", false)
+        || StrEqual(text, ".ready", false) || StrEqual(text, ".r", false))
+    {
+        if (GetClientTeam(client) > 1)
+        {
+            if (!g_bPlayerReady[client])
+            {
+                char name[MAX_NAME_LENGTH];
+                GetClientName(client, name, sizeof(name));
+                CPrintToChatAll("%s %t", PREFIX, "Player Is Ready", name);
+
+                g_bPlayerReady[client] = true;
+                SyncCoreReadyPanel(client, true);
+            }
+
+            CancelClientMenu(client);
+            OpenInfoPanelDelayed(client);
+
+            if (g_bHalfReadyActive) CheckAndStartSecondHalf();
+            else CheckAndLaunchKnifeRound();
+
+            return Plugin_Handled;
+        }
+    }
+
     return Plugin_Continue;
 }
 
@@ -645,8 +775,11 @@ public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcas
     if (!g_cvCaptainsMod.BoolValue || client <= 0 || !IsClientInGame(client))
         return Plugin_Continue;
 
-    if (oldteam == 2 && g_iCaptainT == client && team != 2) g_iCaptainT = 0;
-    if (oldteam == 3 && g_iCaptainCT == client && team != 3) g_iCaptainCT = 0;
+    bool captainPhaseActive = g_bCaptainsModeActive || (g_bCaptainsChosen && !g_bCaptainsPlayed);
+    if (oldteam == 2 && g_iCaptainT == client && team != 2 &&
+        !(team == 1 && captainPhaseActive)) g_iCaptainT = 0;
+    if (oldteam == 3 && g_iCaptainCT == client && team != 3 &&
+        !(team == 1 && captainPhaseActive)) g_iCaptainCT = 0;
         
     if (!g_bCaptainsModeActive)
     {
@@ -733,9 +866,10 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
     {
         if (client != g_iCaptainT && client != g_iCaptainCT) return;
 
+        SetEntProp(client, Prop_Send, "m_iAccount", 0);
+        TeleportSingleCaptain(client);
         StripAndGiveKnife(client);
-        CreateTimer(0.1, Timer_ForceMoneyZero, GetClientUserId(client));
-        RealignCaptains();
+        RequestFrame(Frame_ReconfirmCaptainPosition, GetClientUserId(client));
         return;
     }
 
@@ -743,6 +877,19 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
     {
         CreateTimer(0.5, Timer_ShowReadyOnSpawn, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
     }
+}
+
+public void Frame_ReconfirmCaptainPosition(any userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client) ||
+        !g_bCaptainsModeActive || g_iWinner != 0 || g_iLoser != 0 ||
+        (client != g_iCaptainT && client != g_iCaptainCT))
+    {
+        return;
+    }
+
+    TeleportSingleCaptain(client);
 }
 
 public Action Timer_ShowReadyOnSpawn(Handle timer, any userid)
@@ -765,13 +912,24 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
     if (!g_bCaptainsModeActive || g_iWinner != 0 || g_iLoser != 0) return;
 
+    ServerCommand("mp_fadetoblack 0");
+
+    if (g_iCaptainT > 0 && IsClientInGame(g_iCaptainT))
+    {
+        SetEntProp(g_iCaptainT, Prop_Send, "m_iAccount", 0);
+    }
+    if (g_iCaptainCT > 0 && IsClientInGame(g_iCaptainCT))
+    {
+        SetEntProp(g_iCaptainCT, Prop_Send, "m_iAccount", 0);
+    }
+
     g_iFightRound++;
     RealignCaptains();
 }
 
 public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
 {
-    if (!g_bCaptainsModeActive || g_bCaptainsChosen)
+    if (!g_bCaptainsModeActive || g_bCaptainsChosen || !g_b1v1FightLive)
         return;
         
     int client = GetClientOfUserId(event.GetInt("userid"));
@@ -789,8 +947,6 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         return;
     }
 
-    // Defer duel resolution by 0.1s to allow OnClientDisconnect to process first
-    // if this death was triggered by a captain disconnecting/leaving mid-fight.
     DataPack dp;
     CreateDataTimer(0.1, Timer_ResolveDuelDeath, dp, TIMER_FLAG_NO_MAPCHANGE);
     dp.WriteCell(client);
@@ -806,7 +962,7 @@ public Action Timer_ResolveDuelDeath(Handle timer, DataPack dp)
     int attacker = dp.ReadCell();
 
     /* If state reset, match started, or captain abandoned, cancel duel resolution */
-    if (!g_bCaptainsModeActive || g_bCaptainsChosen || g_iWinner != 0)
+    if (!g_bCaptainsModeActive || g_bCaptainsChosen || !g_b1v1FightLive || g_iWinner != 0)
     {
         return Plugin_Stop;
     }
@@ -841,7 +997,7 @@ void StripAndGiveKnife(int client)
 
     for (int i = 0; i < 5; i++)
     {
-        if (i == 2) continue;
+        if (i == 2 || i == 4) continue;
         int weapon = -1;
         while ((weapon = GetPlayerWeaponSlot(client, i)) != -1)
         {
@@ -921,7 +1077,8 @@ int FillSpectatorKeys()
     g_iPickCount = 0;
     for (int i = 1; i <= MaxClients && g_iPickCount < 9; i++)
     {
-        if (i != g_iLastChoose && IsClientInGame(i) && GetClientTeam(i) <= 1 && !IsFakeClient(i))
+        if (i != g_iLastChoose && IsClientInGame(i) && GetClientTeam(i) <= 1 &&
+            !IsFakeClient(i))
         {
             g_iPickUserId[g_iPickCount] = GetClientUserId(i);
             g_iPickCount++;
@@ -1354,6 +1511,32 @@ void SyncCoreReadyPanel(int client, bool ready)
     }
 }
 
+/* Opens the WarMod !info / !i panel a tick after the ready menu is closed,
+   so the closing panel does not collide with the newly opened one. */
+
+void OpenInfoPanelDelayed(int client)
+{
+    if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client)) return;
+
+    CreateTimer(0.1, Timer_DisplayInfoPanel, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_DisplayInfoPanel(Handle timer, any userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client)) return Plugin_Stop;
+
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_ShowInfo") == FeatureStatus_Available)
+    {
+        Warmod_ShowInfo(client);
+    }
+    else
+    {
+        FakeClientCommand(client, "say !info");
+    }
+    return Plugin_Stop;
+}
+
 void Captains_CloseClassVGUIPanels(int client)
 {
     if (client <= 0 || !IsClientInGame(client)) return;
@@ -1414,6 +1597,12 @@ public int Handler_CaptainReadyMenu(Menu menu, MenuAction action, int param1, in
                 g_bPlayerReady[param1] = true;
                 SyncCoreReadyPanel(param1, true);
                 CancelClientMenu(param1);
+                OpenInfoPanelDelayed(param1);
+            }
+            else
+            {
+                CancelClientMenu(param1);
+                OpenInfoPanelDelayed(param1);
             }
 
             if (g_bHalfReadyActive) CheckAndStartSecondHalf();
@@ -1458,6 +1647,7 @@ public void Warmod_OnPlayerReady(int client, bool ready)
     {
         g_iReadyRepromptTicks[client] = 0;
         CancelClientMenu(client);
+        OpenInfoPanelDelayed(client);
 
         if (g_bHalfReadyActive) CheckAndStartSecondHalf();
         else CheckAndLaunchKnifeRound();
@@ -1920,7 +2110,6 @@ bool GetMapArenaPositions(char[] mapName, float posT[3], float angT[3], float po
     
     delete kv;
 
-    // Dynamically calculate direct head-to-head aim angles for both captains
     Captains_CalculateHeadAngles(posT, posCT, angT);
     Captains_CalculateHeadAngles(posCT, posT, angCT);
 
@@ -2034,6 +2223,7 @@ void Captains_Start1v1Fight()
     g_b1v1FightLive = false;
     g_iFightRound = 0;
     
+    ServerCommand("mp_fadetoblack 0");
     ServerCommand("mp_freezetime 3");
     
     g_hFight1 = CreateTimer(1.0, Timer_CaptainRestart1, _, TIMER_FLAG_NO_MAPCHANGE);
@@ -2045,6 +2235,7 @@ void Captains_Start1v1Fight()
 public Action Timer_CaptainRestart1(Handle timer)
 {
     g_hFight1 = null;
+    ServerCommand("mp_fadetoblack 0");
     ServerCommand("mp_restartgame 1");
     ServerCommand("mp_freezetime 3");
     CPrintToChatAll("%s %t", PREFIX, "Fight On 1");
@@ -2054,6 +2245,7 @@ public Action Timer_CaptainRestart1(Handle timer)
 public Action Timer_CaptainRestart2(Handle timer)
 {
     g_hFight2 = null;
+    ServerCommand("mp_fadetoblack 0");
     ServerCommand("mp_restartgame 1");
     ServerCommand("mp_freezetime 3");
     CPrintToChatAll("%s %t", PREFIX, "Fight On 2");
@@ -2064,6 +2256,7 @@ public Action Timer_CaptainRestart3(Handle timer)
 {
     g_hFight3 = null;
     ServerCommand("mp_freezetime 3");
+    ServerCommand("mp_fadetoblack 0");
     ServerCommand("mp_restartgame 1");
     CPrintToChatAll("%s %t", PREFIX, "Fight On 3");
     return Plugin_Stop;
@@ -2072,6 +2265,7 @@ public Action Timer_CaptainRestart3(Handle timer)
 public Action Timer_CaptainFightGoLive(Handle timer)
 {
     g_hFight4 = null;
+    ServerCommand("mp_fadetoblack 0");
     g_b1v1FightLive = true;
     SetCaptainStatus(CAPTAIN_STATUS_FIGHT_LIVE);
     CPrintToChatAll("%s %t", PREFIX, "Battle Begin");
@@ -2138,7 +2332,6 @@ public int Handler_CPos(Menu menu, MenuAction action, int param1, int param2)
                 return 0;
             }
 
-            // Compute precise head-to-head view angles between both spawn points
             Captains_CalculateHeadAngles(g_fSetPosT, g_fSetPosCT, g_fSetAngT);
             Captains_CalculateHeadAngles(g_fSetPosCT, g_fSetPosT, g_fSetAngCT);
             
