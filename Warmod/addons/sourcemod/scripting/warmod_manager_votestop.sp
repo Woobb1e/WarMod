@@ -11,7 +11,7 @@ public Plugin myinfo =
     name        = "WarMod Manager - Vote Stop",
     author      = "@kam.mouh",
     description = "Vote to stop the current match",
-    version     = "1.1",
+    version     = "1.2",
     url         = "https://github.com/kam19m"
 };
 
