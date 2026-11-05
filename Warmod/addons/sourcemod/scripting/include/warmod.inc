@@ -53,7 +53,7 @@
 // 4 = drafting, 5 = ready check, 6 = knife round, 7 = knife vote.
 // 8 = halftime ready.
 
-#define WM_VERSION "1.9.8"
+#define WM_VERSION "1.9.9"
 #define WM_DESCRIPTION "An automative service for CS:S V34 competitive matches, developed Woobbie & @kam.moh"
 
 
