@@ -8,7 +8,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.5.5"
+#define PLUGIN_VERSION "1.6.1"
 
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
@@ -421,6 +421,7 @@ public void OnHalfTime()
 {
 	g_bLive = false;
 	g_bMatchLive = true;
+	ClearLateJoinRespawnState();
 
 	Call_StartForward(g_fOnHalftimeSwap);
 	Call_Finish();
@@ -429,6 +430,7 @@ public void OnHalfTime()
 public void Warmod_OnHalfSwapStarting()
 {
 	g_bSwapSeen = true;
+	ClearLateJoinRespawnState();
 }
 
 public void Warmod_OnHalfSwap()
@@ -493,6 +495,7 @@ public void OnEndMatch()
 	g_bLive = false;
 	g_bMatchLive = false;
 	ClearAllWaiting();
+	ClearLateJoinRespawnState();
 	g_bSwapSeen = false;
 }
 
@@ -509,6 +512,7 @@ public void Warmod_OnWarmup()
 	g_bLive = false;
 	g_bMatchLive = false;
 	ClearAllWaiting();
+	ClearLateJoinRespawnState();
 	g_bSwapSeen = false;
 }
 
@@ -517,6 +521,7 @@ public void OnResetHalf()
 	g_bLive = false;
 	g_bMatchLive = false;
 	ClearAllWaiting();
+	ClearLateJoinRespawnState();
 	g_bSwapSeen = false;
 }
 
@@ -525,6 +530,7 @@ public void OnResetMatch()
 	g_bLive = false;
 	g_bMatchLive = false;
 	ClearAllWaiting();
+	ClearLateJoinRespawnState();
 	g_bSwapSeen = false;
 }
 
@@ -533,7 +539,19 @@ public void Warmod_OnMatchCancelled()
 	g_bLive = false;
 	g_bMatchLive = false;
 	ClearAllWaiting();
+	ClearLateJoinRespawnState();
 	g_bSwapSeen = false;
+}
+
+void ClearLateJoinRespawnState()
+{
+	g_flRoundStartTime = 0.0;
+
+	for (int client = 1; client <= MaxClients; client++)
+	{
+		g_iPendingClass[client] = 0;
+		g_bLateJoinSpawnBlocked[client] = false;
+	}
 }
 
 // State Helpers
@@ -793,6 +811,12 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 	{
 		if (IsClientInGame(i) && !IsFakeClient(i) && g_iPendingClass[i] > 0)
 		{
+			if (!g_bMatchLive || !g_bLive)
+			{
+				g_iPendingClass[i] = 0;
+				continue;
+			}
+
 			int team = GetClientTeam(i);
 			if (team == CS_TEAM_T || team == CS_TEAM_CT)
 			{
@@ -977,6 +1001,12 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 
 	if (StrEqual(arg, "auto", false) || StrEqual(arg, "0") || StrEqual(arg, "5") || argc == 0)
 	{
+		if (g_bMatchLive && current_team > 1)
+		{
+			WM_CPrintToChat(client, "%t", "Helper_TeamLocked");
+			return Plugin_Stop;
+		}
+
 		if (current_team <= 1)
 		{
 			int autoNeeded = GetUndermannedTeam();
@@ -1139,7 +1169,7 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 			g_bLive ? 1 : 0, g_bMatchLive ? 1 : 0);
 	}
 
-	if (!g_bLive && GetClientTeam(client) > 1 && !IsPlayerAlive(client))
+	if (!g_bLive && !g_bMatchLive && GetClientTeam(client) > 1 && !IsPlayerAlive(client))
 	{
 		CreateTimer(0.2, Timer_RespawnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 	}
@@ -1150,7 +1180,8 @@ public Action Timer_RespawnClassChosen(Handle timer, int userid)
 {
 	int client = GetClientOfUserId(userid);
 
-	if (client <= 0 || !IsClientInGame(client) || g_bLive || GetClientTeam(client) <= 1 || IsPlayerAlive(client))
+	if (client <= 0 || !IsClientInGame(client) || g_bLive || g_bMatchLive
+		|| GetClientTeam(client) <= 1 || IsPlayerAlive(client))
 	{
 		return Plugin_Stop;
 	}
