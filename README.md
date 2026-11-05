@@ -151,7 +151,6 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_ready_system` | `2` | `0` off, `1` warmup only, `2` warmup + halftimes wait for `.ready` |
 | `wm_half_auto_live` | `1` / `0` (`ruleset_global.cfg`) | Auto-LO3 after swap once all players respawned (modes `0`/`1` only) |
 | `wm_auto_swap` | `1` | Swap at halftime |
-| `wm_auto_swap_delay` | `3` | Seconds before swap |
 | `wm_liveguard_enable` | `1` | Halftime AFK kick |
 | `wm_liveguard_time` | `20` | Seconds before kick |
 | `wm_liveguard_ban_time` | `0` | `0` kick only, else ban minutes |
@@ -226,6 +225,7 @@ Chat with `!` (or `/`), console with `sm_`. Needs `CUSTOM1` flag unless noted.
 | `wm_autoreset_ignore_bots` | `1` | Ignore bots and SourceTV when checking if the server is empty |
 | `wm_autoreset_cancel_match` | `1` | Cancel an active match before auto-resetting |
 | `wm_spawn_protection` | `3` | Warmup Spawn Protection Seconds and 0 Disable| 
+| `wm_round_end_delay`  | `3` | Time between round end & next round start |
 
 
 ### Files & Internal
