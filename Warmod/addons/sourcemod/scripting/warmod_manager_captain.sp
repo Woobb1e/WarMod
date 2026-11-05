@@ -11,7 +11,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.8.3"
+#define PLUGIN_VERSION "2.8.4"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
@@ -40,6 +40,8 @@ ConVar g_cvActive;
 ConVar g_cvCaptainsFightActive;
 ConVar g_cvHalfReady;
 ConVar g_cvCaptainStatus;
+ConVar g_cvTeamT;
+ConVar g_cvTeamCT;
 GlobalForward g_fwdOnCaptainStatusChange;
 
 int g_iCaptainT = 0;
@@ -175,6 +177,8 @@ public void OnAllPluginsLoaded()
 {
     g_cvActive = FindConVar("wm_active");
     g_cvMinReady = FindConVar("wm_min_ready");
+    g_cvTeamT = FindConVar("wm_t");
+    g_cvTeamCT = FindConVar("wm_ct");
     
     if (g_cvActive != null) g_cvActive.AddChangeHook(OnConVarChanged);
     if (g_cvMinReady != null) g_cvMinReady.AddChangeHook(OnConVarChanged);
@@ -663,11 +667,6 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
     return Plugin_Continue;
 }
 
-/* Blocks the console 'spectate' command (Esc menu) as an escape hatch while
-   the captains system owns the server (selecting/fight 1-3, draft 4, ready 5,
-   knife 6/7). Active players cannot bail out mid-phase; true spectators are
-   unaffected. Fight-phase captains keep their deliberate 'jointeam 1'
-   allowance - the takeover chain handles their replacement. */
 public Action Command_SpectateGuard(int client, const char[] command, int args)
 {
     if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client))
@@ -697,11 +696,6 @@ public Action Command_SpectateGuard(int client, const char[] command, int args)
 public Action Command_JoinClass(int client, const char[] command, int args)
 {
     int capStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
-
-    /* Only phases owned by the captains system (selecting/fight/draft/ready/knife)
-       may auto-respawn after a class pick. During plain live rounds (IDLE) a late
-       joiner must never be respawned mid-round: the helper stores the choice and
-       applies it at the next round start. */
 
     if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1
         && capStatus != CAPTAIN_STATUS_IDLE)
@@ -1212,19 +1206,36 @@ public Action Command_TeamName(int client, int args)
     }
 
     char name[64];
+    char teamName[64];
     GetCmdArgString(name, sizeof(name));
     StripQuotes(name);
+    if (name[0] == '\0' || strlen(name) > 8)
+    {
+        CPrintToChat(client, "%s Team names must contain 1 to 8 characters.", PREFIX);
+        return Plugin_Handled;
+    }
+    Format(teamName, sizeof(teamName), "%s_team", name);
 
     int team = GetClientTeam(client);
     if (team == 2)
     {
-        ServerCommand("t \"%s\"", name);
-        CPrintToChatAll("%s %t", PREFIX, "Team Name Set T", name);
+        if (g_cvTeamT == null)
+        {
+            CPrintToChat(client, "%s WarMod team-name cvar wm_t is unavailable.", PREFIX);
+            return Plugin_Handled;
+        }
+        g_cvTeamT.SetString(teamName);
+        CPrintToChatAll("%s %t", PREFIX, "Team Name Set T", teamName);
     }
     else if (team == 3)
     {
-        ServerCommand("ct \"%s\"", name);
-        CPrintToChatAll("%s %t", PREFIX, "Team Name Set CT", name);
+        if (g_cvTeamCT == null)
+        {
+            CPrintToChat(client, "%s WarMod team-name cvar wm_ct is unavailable.", PREFIX);
+            return Plugin_Handled;
+        }
+        g_cvTeamCT.SetString(teamName);
+        CPrintToChatAll("%s %t", PREFIX, "Team Name Set CT", teamName);
     }
     return Plugin_Handled;
 }
@@ -1404,6 +1415,14 @@ void StartCaptainReadyPanel()
 void Captains_OnHalfTime()
 {
     if (!g_cvCaptainsMod.BoolValue) return;
+
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_IsOvertime") == FeatureStatus_Available
+        && Warmod_IsOvertime())
+    {
+        Captains_ClearHalfReady();
+        Captains_SetCoreReadySystem(false);
+        return;
+    }
 
     if (g_cvHalfReady == null) g_cvHalfReady = FindConVar("wm_captain_half_ready");
 
