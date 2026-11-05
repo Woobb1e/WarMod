@@ -6,9 +6,13 @@
 #include <clientmod/multicolors>
 #include <warmod>
 
+#undef REQUIRE_PLUGIN
+#include <mapchooser>
+#define REQUIRE_PLUGIN
+
 #pragma newdecls required
 
-#define PLUGIN_VERSION "4.1"
+#define PLUGIN_VERSION "4.2"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 #define NUM_VOTE_MAPS 4
@@ -35,6 +39,47 @@ char g_sNominatedMaps[NUM_VOTE_MAPS][64];
 int g_iNominatorUserID[NUM_VOTE_MAPS];
 int g_iNumNominations = 0;
 
+public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
+{
+    RegPluginLibrary("warmod_manager_endmapvote");
+    CreateNative("Warmod_EndMapVote_StartVote", Native_StartVote);
+    CreateNative("Warmod_EndMapVote_IsVoteInProgress", Native_IsVoteInProgress);
+    CreateNative("Warmod_EndMapVote_CanStartVote", Native_CanStartVote);
+
+    MarkNativeAsOptional("NominateMap");
+    MarkNativeAsOptional("RemoveNominationByMap");
+    MarkNativeAsOptional("RemoveNominationByOwner");
+    MarkNativeAsOptional("GetExcludeMapList");
+    MarkNativeAsOptional("GetNominatedMapList");
+    MarkNativeAsOptional("CanMapChooserStartVote");
+    MarkNativeAsOptional("InitiateMapChooserVote");
+    MarkNativeAsOptional("HasEndOfMapVoteFinished");
+    MarkNativeAsOptional("EndOfMapVoteEnabled");
+
+    return APLRes_Success;
+}
+
+public int Native_StartVote(Handle plugin, int numParams)
+{
+    if (g_bVoteInProgress)
+    {
+        return false;
+    }
+
+    StartStandaloneMapVote();
+    return true;
+}
+
+public int Native_IsVoteInProgress(Handle plugin, int numParams)
+{
+    return g_bVoteInProgress;
+}
+
+public int Native_CanStartVote(Handle plugin, int numParams)
+{
+    return !g_bVoteInProgress;
+}
+
 public Plugin myinfo =
 {
     name        = "WarMod Manager - End Map Vote",
@@ -55,6 +100,8 @@ public void OnPluginStart()
     RegConsoleCmd("warmod_nominate", Command_Nominate, "Nominate a map");
     RegConsoleCmd("warmod_nomlist", Command_Nomlist, "View nominated maps");
     RegConsoleCmd("warmod_revote", Command_Revote, "Change your vote");
+    RegConsoleCmd("sm_nominate", Command_Nominate, "Nominate a map");
+    RegConsoleCmd("sm_nomlist", Command_Nomlist, "View nominated maps");
 
 
     AddCommandListener(Command_Say, "say");
@@ -155,6 +202,34 @@ void StartStandaloneMapVote()
     g_iTotalVoteMaps = 0;
 
 
+    // Sync any nominations from MapChooser if available
+    if (GetFeatureStatus(FeatureType_Native, "GetNominatedMapList") == FeatureStatus_Available)
+    {
+        ArrayList mcNomList = new ArrayList(ByteCountToCells(64));
+        GetNominatedMapList(mcNomList);
+        for (int m = 0; m < mcNomList.Length && g_iNumNominations < NUM_VOTE_MAPS; m++)
+        {
+            char mcMap[64];
+            mcNomList.GetString(m, mcMap, sizeof(mcMap));
+            bool exists = false;
+            for (int n = 0; n < g_iNumNominations; n++)
+            {
+                if (StrEqual(mcMap, g_sNominatedMaps[n], false))
+                {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists)
+            {
+                strcopy(g_sNominatedMaps[g_iNumNominations], sizeof(g_sNominatedMaps[]), mcMap);
+                g_iNominatorUserID[g_iNumNominations] = 0;
+                g_iNumNominations++;
+            }
+        }
+        delete mcNomList;
+    }
+
     for (int i = 0; i < g_iNumNominations && g_iTotalVoteMaps < NUM_VOTE_MAPS; i++)
     {
         strcopy(g_sVoteMaps[g_iTotalVoteMaps], sizeof(g_sVoteMaps[]), g_sNominatedMaps[i]);
@@ -163,10 +238,13 @@ void StartStandaloneMapVote()
     }
 
 
-    for (int i = 0; i < rawList.Length; i++)
+    if (g_iNumNominations > 0)
     {
-        int rand = GetRandomInt(i, rawList.Length - 1);
-        rawList.SwapAt(i, rand);
+        for (int i = 0; i < rawList.Length; i++)
+        {
+            int rand = GetRandomInt(i, rawList.Length - 1);
+            rawList.SwapAt(i, rand);
+        }
     }
 
 
@@ -225,8 +303,23 @@ void StartStandaloneMapVote()
         return;
     }
 
+    if (g_iNumNominations > 0)
+    {
+        for (int i = 0; i < g_iTotalVoteMaps; i++)
+        {
+            int rand = GetRandomInt(i, g_iTotalVoteMaps - 1);
+            if (rand != i)
+            {
+                char tempMap[64];
+                strcopy(tempMap, sizeof(tempMap), g_sVoteMaps[i]);
+                strcopy(g_sVoteMaps[i], sizeof(g_sVoteMaps[]), g_sVoteMaps[rand]);
+                strcopy(g_sVoteMaps[rand], sizeof(g_sVoteMaps[]), tempMap);
+            }
+        }
+    }
+
     g_hVoteMenu = new Menu(Handler_MapVote);
-    g_hVoteMenu.SetTitle("Choose The Next Map:\n-----------------------");
+    g_hVoteMenu.SetTitle("Choose the Nextmap:\n-----------------------");
 
     for (int i = 0; i < g_iTotalVoteMaps; i++)
     {
@@ -535,17 +628,17 @@ public Action Command_Say(int client, const char[] command, int argc)
     StripQuotes(text);
     TrimString(text);
 
-    if (StrEqual(text, "nominate", false) || StrEqual(text, "!nominate", false))
+    if (StrEqual(text, "nominate", false) || StrEqual(text, "!nominate", false) || StrEqual(text, "/nominate", false))
     {
         Command_Nominate(client, 0);
         return Plugin_Continue;
     }
-    else if (StrEqual(text, "nomlist", false) || StrEqual(text, "!nomlist", false))
+    else if (StrEqual(text, "nomlist", false) || StrEqual(text, "!nomlist", false) || StrEqual(text, "/nomlist", false))
     {
         Command_Nomlist(client, 0);
         return Plugin_Continue;
     }
-    else if (StrEqual(text, "revote", false) || StrEqual(text, "!revote", false))
+    else if (StrEqual(text, "revote", false) || StrEqual(text, "!revote", false) || StrEqual(text, "/revote", false))
     {
         Command_Revote(client, 0);
         return Plugin_Continue;
@@ -670,6 +763,11 @@ public int Handler_Nominate(Menu menu, MenuAction action, int param1, int param2
 
             strcopy(g_sNominatedMaps[existingIndex], sizeof(g_sNominatedMaps[]), mapName);
             CPrintToChatAll("%s Player {green}%N {white}changed their nomination to {lightgreen}%s", PREFIX, client, mapName);
+
+            if (GetFeatureStatus(FeatureType_Native, "NominateMap") == FeatureStatus_Available)
+            {
+                NominateMap(mapName, true, client);
+            }
         }
         else
         {
@@ -684,6 +782,11 @@ public int Handler_Nominate(Menu menu, MenuAction action, int param1, int param2
             g_iNumNominations++;
 
             CPrintToChatAll("%s Player {green}%N {white}nominated {lightgreen}%s", PREFIX, client, mapName);
+
+            if (GetFeatureStatus(FeatureType_Native, "NominateMap") == FeatureStatus_Available)
+            {
+                NominateMap(mapName, true, client);
+            }
         }
     }
     else if (action == MenuAction_End)
