@@ -37,6 +37,9 @@ public void OnPluginStart()
     g_cvIgnoreBots = CreateConVar("wm_autoreset_ignore_bots", "1", "Ignore bots and SourceTV when counting players.", FCVAR_NONE, true, 0.0, true, 1.0);
     g_cvCancelMatch = CreateConVar("wm_autoreset_cancel_match", "1", "Cancel ongoing WarMod match before changing map if empty.", FCVAR_NONE, true, 0.0, true, 1.0);
 
+    // Own plugin config, auto-created at cfg/sourcemod/warmod_manager_autoreset.cfg
+    AutoExecConfig(true, "warmod_manager_autoreset");
+
     g_cvEnable.AddChangeHook(OnConVarChanged);
     g_cvDefaultMap.AddChangeHook(OnConVarChanged);
 
