@@ -2861,7 +2861,10 @@ CheckScores()
 					SavePlayerScores();    
 
 					ApplyBreakWarmupSettings();
-					CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
+					if (!g_ready_enabled)
+					{
+						CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
+					}
 				}
 				else if (GetConVarInt(g_h_overtime) == 2)
 				{
@@ -2883,7 +2886,10 @@ CheckScores()
 					ReadyChangeAll(false);
 
 					ApplyBreakWarmupSettings();
-					CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
+					if (!g_ready_enabled)
+					{
+						CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
+					}
 				}
 				else
 				{
@@ -3017,7 +3023,10 @@ CheckScores()
 					SavePlayerScores();    
 
 					ApplyBreakWarmupSettings();
-					CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
+					if (!g_ready_enabled)
+					{
+						CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
+					}
 
 					return;
 				}
