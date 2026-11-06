@@ -13,6 +13,10 @@
 	{
 		"en"	"{white}You Cannot Change Teams During The Fight"
 	}
+	"Captain Team Locked"
+	{
+		"en"	"{white}You cannot change teams while the captains are selecting teams or during the match-ready phase."
+	}
 	"Wait For Draft"
 	{
 		"en"	"{white}Please wait for the captains to draft you!"
@@ -59,6 +63,10 @@
 	{
 		"en"	"{white}Match is starting {lightgreen}Live on 3..."
 	}
+	"Captain 1v1 Choose Side"
+	{
+		"en"	"{white}The captain fight winner is choosing the starting side."
+	}
 	"Knife Vote Title"
 	{
 		"en"	"Select Starting Team:"
@@ -102,6 +110,10 @@
 	"Captain Left Fight"
 	{
 		"en"	"{white}A captain left the fight - waiting for a replacement..."
+	}
+	"Captain Draft Restart"
+	{
+		"en"	"{white}A captain left during the draft. Canceling captain mode and returning to warmup until enough players are present..."
 	}
 	"Captains Fight Setup"
 	{
