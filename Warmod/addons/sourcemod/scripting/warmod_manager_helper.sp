@@ -8,7 +8,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "1.6.1"
+#define PLUGIN_VERSION "1.6.2"
 
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
@@ -34,6 +34,11 @@ ConVar  g_cvGiveSecondary;
 bool    g_bLive;
 bool    g_bMatchLive;
 bool    g_bWaitingForClass[MAXPLAYERS + 1];
+bool    g_bAutoAssignPending[MAXPLAYERS + 1];
+bool    g_bClassMenuOpen[MAXPLAYERS + 1];
+bool    g_bSpectatorRoutePending[MAXPLAYERS + 1];
+bool    g_bCaptainPhaseLateJoin[MAXPLAYERS + 1];
+bool    g_bCaptainSpectatorMovePending[MAXPLAYERS + 1];
 bool    g_bLateJoinSpawnBlocked[MAXPLAYERS + 1];
 bool    g_bSwapSeen;
 float   g_flRoundStartTime;
@@ -57,9 +62,10 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 public void OnPluginStart()
 {
 	LoadTranslations("warmod_manager/helper");
+	LoadTranslations("warmod_manager/captains");
 	g_cvEnable = CreateConVar("wm_helper_enable", "1", "Enable/disable WarMod Manager Helper", 0, true, 0.0, true, 1.0);
 
-	g_cvTeamTarget = CreateConVar("wm_team_target", "1", "Helper authority: full match team lock - blocks team changes during live rounds and breaks (incl. spectator/auto-assign), opens the class menu on re-select during breaks/warmup (1 = on, 0 = free switching)", 0, true, 0.0, true, 1.0);
+	g_cvTeamTarget = CreateConVar("wm_team_target", "1", "Helper authority: team lock blocks changes during live matches and captains knife rounds/votes (incl. spectator/auto-assign); opens class menu on re-select during breaks/warmup (1 = on, 0 = free switching)", 0, true, 0.0, true, 1.0);
 	g_cvDebug = CreateConVar("wm_helper_debug", "0", "Print helper join/class-menu trace lines to the server console (1 = on, 0 = off)", 0, true, 0.0, true, 1.0);
 	g_cvGiveSecondary = CreateConVar("wm_helper_give_secondary", "1", "Give default secondary weapon (USP/Glock) on warmup spawn (1 = enabled with smart map checks, 0 = completely disabled)", 0, true, 0.0, true, 1.0);
 	HookEvent("player_spawn", Event_PlayerSpawn, EventHookMode_Post);
@@ -100,6 +106,9 @@ public void OnMapStart()
 	for (int i = 1; i <= MaxClients; i++)
 	{
 		g_iPendingClass[i] = 0;
+		g_bAutoAssignPending[i] = false;
+		g_bClassMenuOpen[i] = false;
+		g_bSpectatorRoutePending[i] = false;
 	}
 	g_bSwapSeen = false;
 	g_flRoundStartTime = 0.0;
@@ -132,6 +141,11 @@ public void OnClientDisconnect(int client)
 	if (client > 0 && client <= MaxClients)
 	{
 		g_bWaitingForClass[client] = false;
+		g_bAutoAssignPending[client] = false;
+		g_bClassMenuOpen[client] = false;
+		g_bSpectatorRoutePending[client] = false;
+		g_bCaptainPhaseLateJoin[client] = false;
+		g_bCaptainSpectatorMovePending[client] = false;
 		g_bLateJoinSpawnBlocked[client] = false;
 		g_iPendingClass[client] = 0;
 	}
@@ -147,10 +161,73 @@ public void OnClientPutInServer(int client)
 	if (client > 0 && client <= MaxClients)
 	{
 		g_bWaitingForClass[client] = false;
+		g_bAutoAssignPending[client] = false;
+		g_bClassMenuOpen[client] = false;
+		g_bSpectatorRoutePending[client] = false;
+		g_bCaptainPhaseLateJoin[client] = IsCaptainSetupActive();
+		g_bCaptainSpectatorMovePending[client] = false;
 		g_iPendingClass[client] = 0;
 		g_bLateJoinSpawnBlocked[client] = false;
+
+		if (g_bCaptainPhaseLateJoin[client])
+		{
+			CreateTimer(0.1, Timer_EnforceCaptainLateJoinSpectator, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+		}
 	}
 
+}
+
+bool IsCaptainSetupActive()
+{
+	int status = (g_cvCapStatus != null) ? g_cvCapStatus.IntValue : 0;
+	return status >= 1 && status <= 7;
+}
+
+void MoveCaptainLateJoinToSpectator(int client)
+{
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client)
+		|| !g_bCaptainPhaseLateJoin[client])
+	{
+		return;
+	}
+
+	bool captainSetupActive = IsCaptainSetupActive();
+	g_bCaptainPhaseLateJoin[client] = false;
+
+	if (captainSetupActive && GetClientTeam(client) != CS_TEAM_SPECTATOR)
+	{
+		ChangeClientTeam(client, CS_TEAM_SPECTATOR);
+	}
+}
+
+void QueueCaptainLateJoinSpectatorMove(int client)
+{
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client)
+		|| !g_bCaptainPhaseLateJoin[client] || g_bCaptainSpectatorMovePending[client])
+	{
+		return;
+	}
+
+	g_bCaptainSpectatorMovePending[client] = true;
+	RequestFrame(Frame_MoveCaptainLateJoinToSpectator, GetClientUserId(client));
+}
+
+public void Frame_MoveCaptainLateJoinToSpectator(any userid)
+{
+	int client = GetClientOfUserId(userid);
+	if (client <= 0 || client > MaxClients)
+	{
+		return;
+	}
+
+	g_bCaptainSpectatorMovePending[client] = false;
+	MoveCaptainLateJoinToSpectator(client);
+}
+
+public Action Timer_EnforceCaptainLateJoinSpectator(Handle timer, any userid)
+{
+	QueueCaptainLateJoinSpectatorMove(GetClientOfUserId(userid));
+	return Plugin_Stop;
 }
 
 int GetMaxPlayersPerTeam()
@@ -254,7 +331,16 @@ void AssignPlayerToTeamAndOpenClass(int client, int team)
 		return;
 	}
 
-	CS_SwitchTeam(client, team);
+	if (g_bAutoAssignPending[client])
+	{
+		return;
+	}
+
+	g_bAutoAssignPending[client] = true;
+	if (GetClientTeam(client) != team)
+	{
+		CS_SwitchTeam(client, team);
+	}
 
 	if (HasEntProp(client, Prop_Send, "m_iClass"))
 	{
@@ -278,11 +364,19 @@ public Action Timer_PushNativeClassMenu(Handle timer, DataPack dp)
 	int client = GetClientOfUserId(dp.ReadCell());
 	int team = dp.ReadCell();
 
-	if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client) || GetClientTeam(client) <= 1)
+	if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client) || GetClientTeam(client) <= 1
+		|| IsPlayerAlive(client)
+		|| (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") != 0))
 	{
+		if (client > 0 && client <= MaxClients)
+		{
+			g_bAutoAssignPending[client] = false;
+			g_bWaitingForClass[client] = false;
+		}
 		return Plugin_Stop;
 	}
 
+	g_bAutoAssignPending[client] = false;
 	DisplayClassMenuSafe(client, team);
 	return Plugin_Stop;
 }
@@ -377,19 +471,15 @@ public Action Listener_JoinGame(int client, const char[] command, int argc)
 	}
 
 	int currentTeam = GetClientTeam(client);
-	if (currentTeam <= 1)
+	if (g_bMatchLive && currentTeam <= 1)
 	{
-		if (!g_bMatchLive)
-		{
-			return Plugin_Continue;
-		}
-
 		int neededTeam = GetUndermannedTeam();
 		if (neededTeam != 0)
 		{
 			if (HelperDebugEnabled())
 			{
-				PrintToServer("[WMHelper DBG] joingame: %N dismissed MOTD, assigning to undermanned team %d", client, neededTeam);
+				PrintToServer("[WMHelper DBG] joingame: %N dismissed MOTD, assigning to undermanned team %d (match=%d)",
+					client, neededTeam, g_bMatchLive ? 1 : 0);
 			}
 
 			RequestFrame(Frame_AutoAssignAfterMOTD, GetClientUserId(client));
@@ -437,8 +527,6 @@ public void Warmod_OnHalfSwap()
 {
 	g_bLive = false;
 	g_bMatchLive = true;
-
-	CreateTimer(0.1, Timer_ExecuteSwapMenus, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
 void RemovePlayerRagdoll(int client)
@@ -455,38 +543,15 @@ void RemovePlayerRagdoll(int client)
 	}
 }
 
-public Action Timer_ExecuteSwapMenus(Handle timer)
-{
-	return Plugin_Stop;
-}
-
-public Action Timer_DelayedDisplayClassMenu(Handle timer, any userid)
-{
-	int client = GetClientOfUserId(userid);
-	if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client) || g_bLive || GetClientTeam(client) <= 1)
-	{
-		return Plugin_Stop;
-	}
-
-	if (IsPlayerAlive(client))
-	{
-		return Plugin_Stop;
-	}
-
-	if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") != 0)
-	{
-		return Plugin_Stop;
-	}
-
-	DisplayClassMenuSafe(client);
-	return Plugin_Stop;
-}
-
 public void OnLiveOn3()
 {
 	g_bLive = true;
 	g_bMatchLive = true;
 	ClearAllWaiting();
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		g_bCaptainPhaseLateJoin[i] = false;
+	}
 	g_bSwapSeen = false;
 }
 
@@ -504,6 +569,10 @@ public void Warmod_OnLiveStarting()
 	g_bLive = true;
 	g_bMatchLive = true;
 	ClearAllWaiting();
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		g_bCaptainPhaseLateJoin[i] = false;
+	}
 	g_bSwapSeen = false;
 }
 
@@ -584,6 +653,15 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 	int draftClient = GetClientOfUserId(event.GetInt("userid"));
 	int draftOldTeam = event.GetInt("oldteam");
 	int draftNewTeam = event.GetInt("team");
+
+	if (HelperEnabled() && draftClient > 0 && draftClient <= MaxClients
+		&& g_bCaptainPhaseLateJoin[draftClient] && IsCaptainSetupActive()
+		&& draftNewTeam > CS_TEAM_SPECTATOR)
+	{
+		QueueCaptainLateJoinSpectatorMove(draftClient);
+		return;
+	}
+
 	if (HelperEnabled() && g_bMatchLive
 		&& draftClient > 0 && draftClient <= MaxClients
 		&& (draftOldTeam == CS_TEAM_T || draftOldTeam == CS_TEAM_CT)
@@ -638,7 +716,7 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 		return;
 	}
 
-	if (new_team > 1)
+	if (new_team > 1 && !g_bAutoAssignPending[client])
 	{
 		if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
 		{
@@ -721,11 +799,15 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 	{
 		if (GetEntProp(client, Prop_Send, "m_iClass") == 0)
 		{
-			DisplayClassMenuSafe(client);
+			if (!g_bAutoAssignPending[client])
+			{
+				DisplayClassMenuSafe(client);
+			}
 		}
 		else
 		{
 			g_bWaitingForClass[client] = false;
+			g_bClassMenuOpen[client] = false;
 		}
 	}
 }
@@ -928,7 +1010,8 @@ void SetClientSpectateTeammates(int client)
 	{
 		for (int i = 1; i <= MaxClients; i++)
 		{
-			if (i != client && IsClientInGame(i) && IsPlayerAlive(i))
+			if (i != client && IsClientInGame(i)
+				&& (GetClientTeam(i) == CS_TEAM_T || GetClientTeam(i) == CS_TEAM_CT))
 			{
 				target = i;
 				break;
@@ -960,10 +1043,56 @@ public void Frame_SpectateTeammates(any data)
 	}
 }
 
+void RouteClientToSpectator(int client)
+{
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client)
+		|| g_bSpectatorRoutePending[client])
+	{
+		return;
+	}
+
+	g_bSpectatorRoutePending[client] = true;
+	RequestFrame(Frame_RouteClientToSpectator, GetClientUserId(client));
+}
+
+public void Frame_RouteClientToSpectator(any data)
+{
+	int client = GetClientOfUserId(view_as<int>(data));
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client))
+	{
+		return;
+	}
+
+	g_bSpectatorRoutePending[client] = false;
+	if (GetClientTeam(client) != CS_TEAM_SPECTATOR)
+	{
+		ChangeClientTeam(client, CS_TEAM_SPECTATOR);
+	}
+
+	RequestFrame(Frame_SpectateTeammates, GetClientUserId(client));
+}
+
 // Command Listeners
 public Action Listener_JoinTeam(int client, const char[] command, int argc)
 {
 	int capStatus = (g_cvCapStatus != null) ? g_cvCapStatus.IntValue : 0;
+	if (capStatus == 1 && StrEqual(command, "jointeam", false)
+		&& client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client))
+	{
+		char captainAutoArg[16];
+		if (argc > 0)
+		{
+			GetCmdArg(1, captainAutoArg, sizeof(captainAutoArg));
+		}
+
+		if (argc == 0 || StrEqual(captainAutoArg, "auto", false)
+			|| StrEqual(captainAutoArg, "0", false) || StrEqual(captainAutoArg, "5", false))
+		{
+			g_bCaptainPhaseLateJoin[client] = false;
+		}
+	}
+
+	bool teamLocked = g_bMatchLive || capStatus == 6 || capStatus == 7;
 	if ((capStatus >= 1 && capStatus <= 3) || capStatus == 4)
 	{
 		return Plugin_Continue;
@@ -985,9 +1114,9 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 
 	if (StrEqual(command, "spectate", false))
 	{
-		if (g_bMatchLive && current_team > 1)
+		if (teamLocked && current_team > 1)
 		{
-			WM_CPrintToChat(client, "%t", "Helper_TeamLocked");
+			PrintTeamLockedMessage(client, capStatus);
 			return Plugin_Stop;
 		}
 		return Plugin_Continue;
@@ -1001,18 +1130,29 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 
 	if (StrEqual(arg, "auto", false) || StrEqual(arg, "0") || StrEqual(arg, "5") || argc == 0)
 	{
-		if (g_bMatchLive && current_team > 1)
+		if (teamLocked && current_team > 1)
 		{
-			WM_CPrintToChat(client, "%t", "Helper_TeamLocked");
+			PrintTeamLockedMessage(client, capStatus);
+			return Plugin_Stop;
+		}
+
+		if (current_team > 1 && g_bMatchLive)
+		{
 			return Plugin_Stop;
 		}
 
 		if (current_team <= 1)
 		{
-			int autoNeeded = GetUndermannedTeam();
-			if (autoNeeded != 0)
+			if (g_bMatchLive)
 			{
-				AssignPlayerToTeamAndOpenClass(client, autoNeeded);
+				int autoNeeded = GetUndermannedTeam();
+				if (autoNeeded != 0)
+				{
+					AssignPlayerToTeamAndOpenClass(client, autoNeeded);
+					return Plugin_Handled;
+				}
+
+				RouteClientToSpectator(client);
 				return Plugin_Handled;
 			}
 		}
@@ -1038,9 +1178,9 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 
 	if (target_team == CS_TEAM_SPECTATOR)
 	{
-		if (g_bMatchLive && current_team > 1)
+		if (teamLocked && current_team > 1)
 		{
-			WM_CPrintToChat(client, "%t", "Helper_TeamLocked");
+			PrintTeamLockedMessage(client, capStatus);
 			return Plugin_Stop;
 		}
 		return Plugin_Continue;
@@ -1051,11 +1191,16 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 		return Plugin_Continue;
 	}
 
+	if (target_team == current_team && IsPlayerAlive(client))
+	{
+		return Plugin_Stop;
+	}
+
 	if (current_team <= 1)
 	{
 		int neededTeam = GetUndermannedTeam();
 
-		if (neededTeam != 0 && target_team != neededTeam && g_bMatchLive)
+		if (neededTeam != 0 && target_team != neededTeam && teamLocked)
 		{
 			AssignPlayerToTeamAndOpenClass(client, neededTeam);
 			return Plugin_Handled;
@@ -1070,15 +1215,15 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 		return Plugin_Continue;
 	}
 
-	if (g_bMatchLive)
+	if (teamLocked)
 	{
 		if (target_team != current_team)
 		{
-			WM_CPrintToChat(client, "%t", "Helper_TeamLocked");
+			PrintTeamLockedMessage(client, capStatus);
 			return Plugin_Stop;
 		}
 
-		if (!g_bLive)
+		if (g_bMatchLive && !g_bLive)
 		{
 			DisplayClassMenuSafe(client);
 		}
@@ -1100,12 +1245,26 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 	return Plugin_Continue;
 }
 
+void PrintTeamLockedMessage(int client, int capStatus)
+{
+	if (capStatus == 6 || capStatus == 7)
+	{
+		WM_CPrintToChat(client, "%t", "Cannot change team");
+		return;
+	}
+
+	WM_CPrintToChat(client, "%t", "Helper_TeamLocked");
+}
+
 public Action Listener_JoinClass(int client, const char[] command, int argc)
 {
 	if (!HelperEnabled() || client <= 0 || client > MaxClients || !IsClientInGame(client))
 	{
 		return Plugin_Continue;
 	}
+
+	g_bAutoAssignPending[client] = false;
+	g_bClassMenuOpen[client] = false;
 
 	int capStatus = (g_cvCapStatus != null) ? g_cvCapStatus.IntValue : 0;
 	if ((capStatus >= 1 && capStatus <= 3) || capStatus == 4)
@@ -1216,6 +1375,11 @@ void DisplayClassMenuSafe(int client, int forceTeam = 0)
 		return;
 	}
 
+	if (IsPlayerAlive(client) || g_bClassMenuOpen[client])
+	{
+		return;
+	}
+
 	int team = (forceTeam != 0) ? forceTeam : GetClientTeam(client);
 	if (team != CS_TEAM_T && team != CS_TEAM_CT)
 	{
@@ -1256,6 +1420,7 @@ void DisplayClassMenuSafe(int client, int forceTeam = 0)
 	delete kv;
 
 	g_bWaitingForClass[client] = true;
+	g_bClassMenuOpen[client] = true;
 }
 
 public int Native_ShowClassMenu(Handle plugin, int numParams)
