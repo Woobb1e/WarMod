@@ -9,7 +9,7 @@
 #include <clientmod>
 #include <clientmod/multicolors>
 
-/* Chat look */
+/*  Chat look  */
 
 #define PREFIX       "{lightgreen}[{default}LN{lightgreen}]{white}"
 
