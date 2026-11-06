@@ -111,7 +111,6 @@ new Handle:g_h_show_info = INVALID_HANDLE;
 new Handle:g_h_live_override = INVALID_HANDLE;
 new Handle:g_h_live_override_knife = INVALID_HANDLE;
 new Handle:g_h_auto_swap = INVALID_HANDLE;
-new Handle:g_h_round_end_delay = INVALID_HANDLE;
 new Handle:g_h_ready_system = INVALID_HANDLE;
 new Handle:g_h_half_auto_live = INVALID_HANDLE;
 new Handle:g_h_auto_knife = INVALID_HANDLE;
@@ -338,7 +337,6 @@ public OnPluginStart()
 	g_h_ready_system = CreateConVar("wm_ready_system", "2", "Ready System Mode: 0 = Off (or managed by external manager), 1 = Warmup Only, 2 = Warmup & Halftimes");
 	g_h_half_auto_live = CreateConVar("wm_half_auto_live", "1", "Enable or disable automatic Live on 3 after halftime once all players have respawned/picked a class. Only used when wm_ready_system is 0 or 1");
 	g_h_auto_swap = CreateConVar("wm_auto_swap", "1", "Enable or disable the automatic swapping of teams at half time");
-	g_h_round_end_delay = CreateConVar("wm_round_end_delay", "3.0", "Seconds until the next round starts after a live round ends", 0, true, 0.0, true, 30.0);
 	g_h_auto_knife = CreateConVar("wm_auto_knife", "0", "Enable or disable the knife round before going live");
 	g_h_auto_kick_team = CreateConVar("wm_auto_kick_team", "0", "Enable or disable the automatic kicking of the losing team");
 	g_h_auto_kick_delay = CreateConVar("wm_auto_kick_delay", "10", "Sets the seconds to wait before kicking the losing team", 0, true, 0.0);
@@ -6374,8 +6372,7 @@ public Action:CS_OnTerminateRound(&Float:delay, &CSRoundEndReason:reason)
 		return Plugin_Handled; 
 	}
 
-	delay = GetConVarFloat(g_h_round_end_delay);
-	return Plugin_Changed;
+	return Plugin_Continue;
 }
 
 stock SyncScoreboardTeamNames()
