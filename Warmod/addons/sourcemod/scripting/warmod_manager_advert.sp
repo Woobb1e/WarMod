@@ -37,7 +37,9 @@ public void OnPluginStart()
 {
 	g_cvEnable = CreateConVar("wm_advert_enable", "1", "Enable/Disable the advertisement plugin (1/0)", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_cvInterval = CreateConVar("wm_advert_interval", "120.0", "Amount of seconds between advertisements", FCVAR_NONE, true, 1.0);
-	
+
+	AutoExecConfig(true, "warmod_manager_advert");
+
 	g_cvEnable.AddChangeHook(OnConVarChanged);
 	g_cvInterval.AddChangeHook(OnConVarChanged);
 	
