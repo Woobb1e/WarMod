@@ -36,6 +36,7 @@ enum
 ConVar g_cvCaptainsMod;
 ConVar g_cvCaptainsAutoSelectTime;
 ConVar g_cvMinReady;
+ConVar g_cvMaxPlayers;
 ConVar g_cvActive;
 ConVar g_cvCaptainsFightActive;
 ConVar g_cvHalfReady;
@@ -68,10 +69,16 @@ int g_iFightRound = 0;
 bool g_bPlayerReady[MAXPLAYERS + 1];
 int g_iReadyRepromptTicks[MAXPLAYERS + 1];
 bool g_bReadyPromptShown[MAXPLAYERS + 1];
+int g_iCaptainLateJoinWatchAttempts[MAXPLAYERS + 1];
+bool g_bCaptainDraftLateJoin[MAXPLAYERS + 1];
+bool g_bCaptainDraftAbandonPending = false;
+bool g_bCaptainFightSpectatorCameraSet = false;
+int g_iCaptainFightCameraAttempts = 0;
 bool g_bHalfReadyActive = false;
 Handle g_hReadyTimer = null;
 Handle g_hHalfStart = null;
 Handle g_hActivationTimer = null;
+Handle g_hCaptainFightCameraTimer = null;
 
 Handle g_hFight1 = null;
 Handle g_hFight2 = null;
@@ -128,6 +135,93 @@ void SetCaptainStatus(int newStatus)
     }
 }
 
+public void Frame_CaptainFightSpectatorCamera(any userid)
+{
+    int target = GetClientOfUserId(userid);
+    int captainStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    if (target <= 0 || !IsClientInGame(target) || !IsPlayerAlive(target)
+        || !g_bCaptainsModeActive || g_iWinner != 0 || g_iLoser != 0
+        || (captainStatus != CAPTAIN_STATUS_FIGHT_RESTART
+            && captainStatus != CAPTAIN_STATUS_FIGHT_LIVE)
+        || (target != g_iCaptainT && target != g_iCaptainCT))
+    {
+        return;
+    }
+
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (!IsClientInGame(client) || GetClientTeam(client) != CS_TEAM_SPECTATOR)
+        {
+            continue;
+        }
+
+        FakeClientCommand(client, "spec_mode 4");
+        if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+        {
+            SetEntProp(client, Prop_Send, "m_iObserverMode", 4);
+        }
+        if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+        {
+            SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", target);
+        }
+    }
+}
+
+public Action Timer_ApplyCaptainFightSpectatorCamera(Handle timer, any userid)
+{
+    int target = GetClientOfUserId(userid);
+    int captainStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    if (target <= 0 || !IsClientInGame(target)
+        || !g_bCaptainsModeActive || g_iWinner != 0 || g_iLoser != 0
+        || (captainStatus != CAPTAIN_STATUS_FIGHT_RESTART
+            && captainStatus != CAPTAIN_STATUS_FIGHT_LIVE)
+        || (target != g_iCaptainT && target != g_iCaptainCT))
+    {
+        g_hCaptainFightCameraTimer = null;
+        return Plugin_Stop;
+    }
+
+    if (IsPlayerAlive(target))
+    {
+        Frame_CaptainFightSpectatorCamera(userid);
+    }
+
+    g_iCaptainFightCameraAttempts++;
+    if (g_iCaptainFightCameraAttempts >= 30)
+    {
+        g_hCaptainFightCameraTimer = null;
+        return Plugin_Stop;
+    }
+
+    return Plugin_Continue;
+}
+
+void Captains_QueueFightSpectatorCamera()
+{
+    int captainStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    if (!g_bCaptainsModeActive || g_iWinner != 0 || g_iLoser != 0
+        || (captainStatus != CAPTAIN_STATUS_FIGHT_RESTART
+            && captainStatus != CAPTAIN_STATUS_FIGHT_LIVE))
+    {
+        return;
+    }
+
+    int target = (g_iCaptainT > 0 && IsClientInGame(g_iCaptainT)) ? g_iCaptainT : g_iCaptainCT;
+    if (target <= 0 || !IsClientInGame(target))
+    {
+        return;
+    }
+
+    if (g_hCaptainFightCameraTimer != null)
+    {
+        delete g_hCaptainFightCameraTimer;
+    }
+
+    g_iCaptainFightCameraAttempts = 0;
+    g_hCaptainFightCameraTimer = CreateTimer(0.2, Timer_ApplyCaptainFightSpectatorCamera,
+        GetClientUserId(target), TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+}
+
 public void OnPluginStart()
 {
     LoadTranslations("warmod_manager/captains");
@@ -177,6 +271,7 @@ public void OnAllPluginsLoaded()
 {
     g_cvActive = FindConVar("wm_active");
     g_cvMinReady = FindConVar("wm_min_ready");
+    g_cvMaxPlayers = FindConVar("wm_max_players");
     g_cvTeamT = FindConVar("wm_t");
     g_cvTeamCT = FindConVar("wm_ct");
     
@@ -211,6 +306,8 @@ public void OnMapStart()
     g_hFight4 = null;
     g_hFightTakeover = null;
     g_hFightWait = null;
+    g_hCaptainFightCameraTimer = null;
+    g_bCaptainDraftAbandonPending = false;
 
     g_bCaptainsPlayed = false;
     g_bMatchFinished = false;
@@ -232,6 +329,7 @@ void Captains_ResetState()
     g_iCaptainCT = 0;
     g_iWinner = 0;
     g_iLoser = 0;
+    g_iPickCount = 0;
     g_iAutoSelectCountdown = -1;
     g_iLastChoose = 0;
     g_iFightRound = 0;
@@ -242,6 +340,13 @@ void Captains_ResetState()
     g_b1v1FightLive = false;
     g_bFightRestartPending = false;
     g_bHalfReadyActive = false;
+    g_bCaptainFightSpectatorCameraSet = false;
+    g_iCaptainFightCameraAttempts = 0;
+    if (g_hCaptainFightCameraTimer != null)
+    {
+        delete g_hCaptainFightCameraTimer;
+        g_hCaptainFightCameraTimer = null;
+    }
     if (g_cvCaptainsFightActive != null) g_cvCaptainsFightActive.BoolValue = false;
     SetCaptainStatus(CAPTAIN_STATUS_IDLE);
     for (int i = 1; i <= MaxClients; i++)
@@ -316,6 +421,20 @@ public void OnClientPutInServer(int client)
     g_bPlayerReady[client] = false;
     g_bReadyPromptShown[client] = false;
     g_iReadyRepromptTicks[client] = 0;
+    g_iCaptainLateJoinWatchAttempts[client] = 0;
+    g_bCaptainDraftLateJoin[client] = false;
+
+    int captainStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    if (g_cvCaptainsMod.BoolValue && !IsFakeClient(client)
+        && (captainStatus == CAPTAIN_STATUS_FIGHT_RESTART
+            || captainStatus == CAPTAIN_STATUS_FIGHT_LIVE
+            || captainStatus == CAPTAIN_STATUS_DRAFTING))
+    {
+        g_bCaptainDraftLateJoin[client] = (captainStatus == CAPTAIN_STATUS_DRAFTING);
+        CreateTimer(0.1, Timer_CaptainFightLateJoinSpectator, GetClientUserId(client),
+            TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+    }
+
     CheckCaptainActivation();
 }
 
@@ -364,6 +483,7 @@ public Action Command_CaptainSuicide(int client, const char[] command, int args)
 void CheckCaptainActivation()
 {
     if (!g_cvCaptainsMod.BoolValue) return;
+    if (g_bCaptainDraftAbandonPending) return;
     if (g_bCaptainsPlayed || g_bCaptainsModeActive || g_bMatchFinished) return;
     if (g_cvActive != null && !g_cvActive.BoolValue) return;
         
@@ -394,20 +514,18 @@ public void OnClientDisconnect(int client)
 {
     g_bPlayerReady[client] = false;
     g_bReadyPromptShown[client] = false;
+    g_iCaptainLateJoinWatchAttempts[client] = 0;
+    g_bCaptainDraftLateJoin[client] = false;
     
     if (Captains_HandleCaptainAbandon(client))
     {
         return;
     }
     
-    if ((g_bCaptainsModeActive && !g_bCaptainsChosen) || (g_bCaptainsChosen && !g_bCaptainsPlayed && g_iWinner != 0 && g_iLoser != 0))
+    if (Captains_IsDraftCaptain(client))
     {
-        if (g_iWinner == client || g_iLoser == client)
-        {
-            Captains_ResetState();
-            Captains_ScheduleActivationCheck();
-            return;
-        }
+        Captains_CancelDraftForCaptainDeparture(client);
+        return;
     }
     
     if (g_iCaptainT == client)
@@ -598,13 +716,133 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
 {
     if (!g_cvCaptainsMod.BoolValue || !IsClientInGame(client))
         return Plugin_Continue;
-        
+
+    int captainFightStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    bool isCaptain = (client == g_iCaptainT || client == g_iCaptainCT);
+
+    char autoTeamArg[16];
+    if (args > 0)
+    {
+        GetCmdArg(1, autoTeamArg, sizeof(autoTeamArg));
+    }
+    bool autoAssign = args == 0 || StrEqual(autoTeamArg, "auto", false)
+        || StrEqual(autoTeamArg, "0", false) || StrEqual(autoTeamArg, "5", false);
+
+    if (captainFightStatus != CAPTAIN_STATUS_DRAFTING)
+    {
+        g_bCaptainDraftLateJoin[client] = false;
+    }
+
+    if (g_bCaptainDraftLateJoin[client]
+        && captainFightStatus == CAPTAIN_STATUS_DRAFTING)
+    {
+        Captains_QueueAutoSpectator(client);
+        return Plugin_Handled;
+    }
+
+    if (autoAssign && captainFightStatus >= CAPTAIN_STATUS_SELECTING
+        && captainFightStatus <= CAPTAIN_STATUS_KNIFE_VOTE)
+    {
+        if (captainFightStatus == CAPTAIN_STATUS_SELECTING && GetClientTeam(client) <= CS_TEAM_SPECTATOR)
+        {
+            bool hasT = g_iCaptainT > 0 && IsClientInGame(g_iCaptainT);
+            bool hasCT = g_iCaptainCT > 0 && IsClientInGame(g_iCaptainCT);
+            int openCaptainTeam = !hasT ? CS_TEAM_T : (!hasCT ? CS_TEAM_CT : 0);
+
+            if (openCaptainTeam != 0 && client != g_iCaptainT && client != g_iCaptainCT)
+            {
+                CS_SwitchTeam(client, openCaptainTeam);
+                return Plugin_Handled;
+            }
+
+            Captains_QueueAutoSpectator(client);
+            return Plugin_Handled;
+        }
+
+        if (captainFightStatus >= CAPTAIN_STATUS_FIGHT_RESTART
+            && captainFightStatus <= CAPTAIN_STATUS_KNIFE_VOTE
+            && !(isCaptain && captainFightStatus <= CAPTAIN_STATUS_FIGHT_LIVE))
+        {
+            if (GetClientTeam(client) <= CS_TEAM_SPECTATOR)
+            {
+                Captains_QueueAutoSpectator(client);
+                return Plugin_Handled;
+            }
+        }
+    }
+
+    if (captainFightStatus >= CAPTAIN_STATUS_DRAFTING && captainFightStatus <= CAPTAIN_STATUS_KNIFE_VOTE)
+    {
+        char requestedTeamArg[16];
+        GetCmdArg(1, requestedTeamArg, sizeof(requestedTeamArg));
+
+        int requestedTeam = StringToInt(requestedTeamArg);
+        if (StrEqual(requestedTeamArg, "t", false) || StrEqual(requestedTeamArg, "terrorist", false))
+        {
+            requestedTeam = CS_TEAM_T;
+        }
+        else if (StrEqual(requestedTeamArg, "ct", false) || StrEqual(requestedTeamArg, "counter-terrorist", false))
+        {
+            requestedTeam = CS_TEAM_CT;
+        }
+        else if (StrEqual(requestedTeamArg, "spec", false) || StrEqual(requestedTeamArg, "spectator", false))
+        {
+            requestedTeam = CS_TEAM_SPECTATOR;
+        }
+        else if (StrEqual(requestedTeamArg, "auto", false) || args == 0)
+        {
+            requestedTeam = 0;
+        }
+
+        if (requestedTeam != GetClientTeam(client))
+        {
+            char translation[32];
+            strcopy(translation, sizeof(translation),
+                (captainFightStatus == CAPTAIN_STATUS_KNIFE_ROUND
+                    || captainFightStatus == CAPTAIN_STATUS_KNIFE_VOTE)
+                    ? "Cannot change team" : "Captain Team Locked");
+            CPrintToChat(client, "%s %T", PREFIX, translation, client);
+            return Plugin_Stop;
+        }
+        return Plugin_Continue;
+    }
+
+    if ((captainFightStatus == CAPTAIN_STATUS_FIGHT_RESTART || captainFightStatus == CAPTAIN_STATUS_FIGHT_LIVE) && isCaptain)
+    {
+        char fightTeamArg[16];
+        GetCmdArg(1, fightTeamArg, sizeof(fightTeamArg));
+        int fightTeam = StringToInt(fightTeamArg);
+        if (fightTeam == 1 || StrEqual(fightTeamArg, "spec", false) || StrEqual(fightTeamArg, "spectator", false))
+        {
+            return Plugin_Continue;
+        }
+
+        char translation[32];
+        strcopy(translation, sizeof(translation),
+            client == g_iCaptainT ? "Captain T Switch Spec" : "Captain CT Switch Spec");
+        CPrintToChat(client, "%s %T", PREFIX, translation, client);
+        return Plugin_Stop;
+    }
+
     if (!g_bCaptainsModeActive && !(g_bCaptainsChosen && !g_bCaptainsPlayed))
         return Plugin_Continue;
 
     char sTeam[16];
     GetCmdArg(1, sTeam, sizeof(sTeam));
     int team = StringToInt(sTeam);
+    if (StrEqual(sTeam, "t", false) || StrEqual(sTeam, "terrorist", false))
+    {
+        team = CS_TEAM_T;
+    }
+    else if (StrEqual(sTeam, "ct", false) || StrEqual(sTeam, "counter-terrorist", false))
+    {
+        team = CS_TEAM_CT;
+    }
+
+    if (team == GetClientTeam(client) && team > CS_TEAM_SPECTATOR && IsPlayerAlive(client))
+    {
+        return Plugin_Stop;
+    }
 
     if (StrEqual(sTeam, "auto", false) || StrEqual(sTeam, "0") || StrEqual(sTeam, "5") || team == 0 || team == 5)
     {
@@ -667,6 +905,137 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
     return Plugin_Continue;
 }
 
+void Captains_QueueAutoSpectator(int client)
+{
+    if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client))
+    {
+        return;
+    }
+
+    CreateTimer(0.1, Timer_CaptainAutoSpectator, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_CaptainAutoSpectator(Handle timer, any userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client))
+    {
+        return Plugin_Stop;
+    }
+
+    if (GetClientTeam(client) != CS_TEAM_SPECTATOR)
+    {
+        ChangeClientTeam(client, CS_TEAM_SPECTATOR);
+    }
+
+    int target = Captains_GetAliveCaptainTarget();
+    if (target == 0)
+    {
+        target = Captains_GetFallbackSpectatorTarget(client);
+    }
+
+    Captains_SetSpectatorTarget(client, target);
+
+    return Plugin_Stop;
+}
+
+public Action Timer_CaptainFightLateJoinSpectator(Handle timer, any userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client))
+    {
+        return Plugin_Stop;
+    }
+
+    int captainStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    if (!g_cvCaptainsMod.BoolValue
+        || (captainStatus != CAPTAIN_STATUS_FIGHT_RESTART
+            && captainStatus != CAPTAIN_STATUS_FIGHT_LIVE
+            && captainStatus != CAPTAIN_STATUS_DRAFTING))
+    {
+        g_bCaptainDraftLateJoin[client] = false;
+        return Plugin_Stop;
+    }
+
+    if (GetClientTeam(client) != CS_TEAM_SPECTATOR)
+    {
+        ChangeClientTeam(client, CS_TEAM_SPECTATOR);
+    }
+
+    int target = Captains_GetAliveCaptainTarget();
+    if (target == 0 && g_iCaptainLateJoinWatchAttempts[client] < 3)
+    {
+        g_iCaptainLateJoinWatchAttempts[client]++;
+        return Plugin_Continue;
+    }
+
+    if (target == 0)
+    {
+        target = Captains_GetFallbackSpectatorTarget(client);
+    }
+
+    Captains_SetSpectatorTarget(client, target);
+    g_iCaptainLateJoinWatchAttempts[client] = 0;
+    return Plugin_Stop;
+}
+
+int Captains_GetAliveCaptainTarget()
+{
+    if (g_iCaptainT > 0 && IsClientInGame(g_iCaptainT) && IsPlayerAlive(g_iCaptainT))
+    {
+        return g_iCaptainT;
+    }
+
+    if (g_iCaptainCT > 0 && IsClientInGame(g_iCaptainCT) && IsPlayerAlive(g_iCaptainCT))
+    {
+        return g_iCaptainCT;
+    }
+
+    return 0;
+}
+
+int Captains_GetFallbackSpectatorTarget(int client)
+{
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i != client && IsClientInGame(i) && IsPlayerAlive(i)
+            && (GetClientTeam(i) == CS_TEAM_T || GetClientTeam(i) == CS_TEAM_CT))
+        {
+            return i;
+        }
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i != client && IsClientInGame(i)
+            && (GetClientTeam(i) == CS_TEAM_T || GetClientTeam(i) == CS_TEAM_CT))
+        {
+            return i;
+        }
+    }
+
+    return 0;
+}
+
+void Captains_SetSpectatorTarget(int client, int target)
+{
+    int observerMode = 4;
+    int captainStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    if (captainStatus == CAPTAIN_STATUS_FIGHT_RESTART || captainStatus == CAPTAIN_STATUS_FIGHT_LIVE)
+    {
+        observerMode = 4;
+    }
+
+    if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+    {
+        SetEntProp(client, Prop_Send, "m_iObserverMode", observerMode);
+    }
+    if (target > 0 && HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+    {
+        SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", target);
+    }
+}
+
 public Action Command_SpectateGuard(int client, const char[] command, int args)
 {
     if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client))
@@ -674,6 +1043,24 @@ public Action Command_SpectateGuard(int client, const char[] command, int args)
 
     if (!g_cvCaptainsMod.BoolValue)
         return Plugin_Continue;
+
+    int capStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    if (capStatus >= CAPTAIN_STATUS_DRAFTING && capStatus <= CAPTAIN_STATUS_KNIFE_VOTE
+        && GetClientTeam(client) > CS_TEAM_SPECTATOR)
+    {
+        char translation[32];
+        strcopy(translation, sizeof(translation),
+            (capStatus == CAPTAIN_STATUS_KNIFE_ROUND || capStatus == CAPTAIN_STATUS_KNIFE_VOTE)
+                ? "Cannot change team" : "Captain Team Locked");
+        CPrintToChat(client, "%s %T", PREFIX, translation, client);
+        return Plugin_Stop;
+    }
+
+    if ((capStatus == CAPTAIN_STATUS_FIGHT_RESTART || capStatus == CAPTAIN_STATUS_FIGHT_LIVE)
+        && (client == g_iCaptainT || client == g_iCaptainCT))
+    {
+        return Plugin_Continue;
+    }
 
     if (!g_bCaptainsModeActive && !(g_bCaptainsChosen && !g_bCaptainsPlayed))
         return Plugin_Continue;
@@ -768,6 +1155,17 @@ public Action Event_PlayerTeam(Event event, const char[] name, bool dontBroadcas
     
     if (!g_cvCaptainsMod.BoolValue || client <= 0 || !IsClientInGame(client))
         return Plugin_Continue;
+
+    if (team <= CS_TEAM_SPECTATOR && Captains_IsDraftCaptain(client))
+    {
+        Captains_CancelDraftForCaptainDeparture(client);
+        return Plugin_Continue;
+    }
+
+    if (team == CS_TEAM_SPECTATOR)
+    {
+        Captains_QueueFightSpectatorCamera();
+    }
 
     bool captainPhaseActive = g_bCaptainsModeActive || (g_bCaptainsChosen && !g_bCaptainsPlayed);
     if (oldteam == 2 && g_iCaptainT == client && team != 2 &&
@@ -884,6 +1282,14 @@ public void Frame_ReconfirmCaptainPosition(any userid)
     }
 
     TeleportSingleCaptain(client);
+
+    int captainStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    if (!g_bCaptainFightSpectatorCameraSet
+        && (captainStatus == CAPTAIN_STATUS_FIGHT_RESTART || captainStatus == CAPTAIN_STATUS_FIGHT_LIVE))
+    {
+        g_bCaptainFightSpectatorCameraSet = true;
+        Captains_QueueFightSpectatorCamera();
+    }
 }
 
 public Action Timer_ShowReadyOnSpawn(Handle timer, any userid)
@@ -1206,7 +1612,6 @@ public Action Command_TeamName(int client, int args)
     }
 
     char name[64];
-    char teamName[64];
     GetCmdArgString(name, sizeof(name));
     StripQuotes(name);
     if (name[0] == '\0' || strlen(name) > 8)
@@ -1214,7 +1619,6 @@ public Action Command_TeamName(int client, int args)
         CPrintToChat(client, "%s Team names must contain 1 to 8 characters.", PREFIX);
         return Plugin_Handled;
     }
-    Format(teamName, sizeof(teamName), "%s_team", name);
 
     int team = GetClientTeam(client);
     if (team == 2)
@@ -1224,8 +1628,8 @@ public Action Command_TeamName(int client, int args)
             CPrintToChat(client, "%s WarMod team-name cvar wm_t is unavailable.", PREFIX);
             return Plugin_Handled;
         }
-        g_cvTeamT.SetString(teamName);
-        CPrintToChatAll("%s %t", PREFIX, "Team Name Set T", teamName);
+        g_cvTeamT.SetString(name);
+        CPrintToChatAll("%s %t", PREFIX, "Team Name Set T", name);
     }
     else if (team == 3)
     {
@@ -1234,8 +1638,8 @@ public Action Command_TeamName(int client, int args)
             CPrintToChat(client, "%s WarMod team-name cvar wm_ct is unavailable.", PREFIX);
             return Plugin_Handled;
         }
-        g_cvTeamCT.SetString(teamName);
-        CPrintToChatAll("%s %t", PREFIX, "Team Name Set CT", teamName);
+        g_cvTeamCT.SetString(name);
+        CPrintToChatAll("%s %t", PREFIX, "Team Name Set CT", name);
     }
     return Plugin_Handled;
 }
@@ -1332,11 +1736,52 @@ public Action Timer_CheckActivationDelayed(Handle timer)
 {
     g_hActivationTimer = null;
 
-    if (!g_bCaptainsModeActive && !g_bCaptainsChosen && !g_bCaptainsPlayed && !g_bMatchFinished)
+    if (!g_bCaptainDraftAbandonPending
+        && !g_bCaptainsModeActive && !g_bCaptainsChosen && !g_bCaptainsPlayed && !g_bMatchFinished)
     {
         CheckCaptainActivation();
     }
     return Plugin_Stop;
+}
+
+bool Captains_IsDraftCaptain(int client)
+{
+    int captainStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+    return captainStatus == CAPTAIN_STATUS_DRAFTING
+        && !g_bCaptainsPlayed
+        && (client == g_iCaptainT || client == g_iCaptainCT
+            || client == g_iWinner || client == g_iLoser);
+}
+
+void Captains_CancelDraftForCaptainDeparture(int client)
+{
+    if (g_bCaptainDraftAbandonPending || !Captains_IsDraftCaptain(client))
+    {
+        return;
+    }
+
+    g_bCaptainDraftAbandonPending = true;
+    Captains_ResetState();
+    Captains_SetCoreReadySystem(false);
+    CPrintToChatAll("%s %t", PREFIX, "Captain Draft Restart");
+    RequestFrame(Frame_ReturnToWarmupAfterDraftAbandon);
+}
+
+public void Frame_ReturnToWarmupAfterDraftAbandon(any data)
+{
+    if (!g_bCaptainDraftAbandonPending)
+    {
+        return;
+    }
+
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_LaunchWarmup") != FeatureStatus_Available)
+    {
+        LogError("Cannot restart captain selection after a draft captain left: Warmod_LaunchWarmup is unavailable.");
+        return;
+    }
+
+    g_bCaptainDraftAbandonPending = false;
+    Warmod_LaunchWarmup();
 }
 
 public void OnLiveOn3() { Captains_OnMatchStart(); }
@@ -1369,6 +1814,14 @@ void Captains_StartMatchPhase()
     g_bCaptainsChosen = true;
 
     if (g_cvCaptainsFightActive != null) g_cvCaptainsFightActive.BoolValue = false;
+
+    if (g_cvMaxPlayers != null && g_cvMaxPlayers.IntValue == 2
+        && g_iWinner > 0 && IsClientInGame(g_iWinner)
+        && (GetClientTeam(g_iWinner) == CS_TEAM_T || GetClientTeam(g_iWinner) == CS_TEAM_CT))
+    {
+        StartCaptainWinnerSideChoice();
+        return;
+    }
 
     CreateTimer(CAPTAIN_READY_PANEL_DELAY, Timer_StartReadyPhaseDelay, _, TIMER_FLAG_NO_MAPCHANGE);
 }
@@ -1417,9 +1870,9 @@ void Captains_OnHalfTime()
     if (!g_cvCaptainsMod.BoolValue) return;
 
     if (GetFeatureStatus(FeatureType_Native, "Warmod_IsOvertime") == FeatureStatus_Available
-        && Warmod_IsOvertime())
+        && GetFeatureStatus(FeatureType_Native, "Warmod_IsHalfTime") == FeatureStatus_Available
+        && Warmod_IsOvertime() && !Warmod_IsHalfTime())
     {
-        Captains_ClearHalfReady();
         Captains_SetCoreReadySystem(false);
         return;
     }
@@ -1766,7 +2219,19 @@ void CheckAndLaunchKnifeRound()
 
     if (CheckAllPlayersReady())
     {
-        g_bReadyPhaseActive = false;
+        if (g_cvMaxPlayers == null)
+        {
+            g_cvMaxPlayers = FindConVar("wm_max_players");
+        }
+
+        if (g_cvMaxPlayers != null && g_cvMaxPlayers.IntValue == 2
+            && g_iWinner > 0 && IsClientInGame(g_iWinner)
+            && (GetClientTeam(g_iWinner) == CS_TEAM_T || GetClientTeam(g_iWinner) == CS_TEAM_CT))
+        {
+            StartCaptainWinnerSideChoice();
+            return;
+        }
+
         StartKnifeRoundDirectly();
     }
 }
@@ -1835,7 +2300,7 @@ void Captains_ClearHalfReady()
     }
 }
 
-void StartKnifeRoundDirectly()
+void Captains_EndReadyPhase()
 {
     g_bReadyPhaseActive = false;
 
@@ -1851,6 +2316,32 @@ void StartKnifeRoundDirectly()
     {
         if (IsClientInGame(i) && !IsFakeClient(i)) CancelClientMenu(i);
     }
+}
+
+void StartCaptainWinnerSideChoice()
+{
+    Captains_EndReadyPhase();
+
+    SetCaptainStatus(CAPTAIN_STATUS_KNIFE_VOTE);
+    CPrintToChatAll("%s %t", PREFIX, "Captain 1v1 Choose Side");
+    CreateTimer(1.0, Timer_ShowCaptainWinnerSideChoice, GetClientUserId(g_iWinner), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_ShowCaptainWinnerSideChoice(Handle timer, any userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client > 0 && client == g_iWinner && IsClientInGame(client)
+        && g_cvCaptainStatus != null && g_cvCaptainStatus.IntValue == CAPTAIN_STATUS_KNIFE_VOTE)
+    {
+        ShowVoteMenu(client);
+    }
+
+    return Plugin_Stop;
+}
+
+void StartKnifeRoundDirectly()
+{
+    Captains_EndReadyPhase();
 
     g_bKnifeRoundInProgress = true;
 
@@ -1937,16 +2428,9 @@ public int Handler_KnifeVote(Menu menu, MenuAction action, int param1, int param
         if (shouldSwap)
         {
             CPrintToChatAll("%s %t", PREFIX, "Knife Vote Swap Chosen");
-            
-            for (int i = 1; i <= MaxClients; i++)
-            {
-                if (IsClientInGame(i) && GetClientTeam(i) > 1)
-                {
-                    int otherTeam = (GetClientTeam(i) == 2) ? 3 : 2;
-                    CS_SwitchTeam(i, otherTeam);
-                }
-            }
-            
+
+            CS_SwapTeamsChoice();
+
             int temp = g_iCaptainT;
             g_iCaptainT = g_iCaptainCT;
             g_iCaptainCT = temp;
@@ -2081,6 +2565,7 @@ void Captains_ReleaseUnpickedCaptain(int client)
 
 void Captains_BeginFightSetup()
 {
+    g_bCaptainFightSpectatorCameraSet = false;
     Captains_OpenClassMenuIfDead(g_iCaptainT);
     Captains_OpenClassMenuIfDead(g_iCaptainCT);
 
@@ -2241,7 +2726,7 @@ void Captains_Start1v1Fight()
     g_iAutoSelectCountdown = -1;
     g_b1v1FightLive = false;
     g_iFightRound = 0;
-    
+
     ServerCommand("mp_fadetoblack 0");
     ServerCommand("mp_freezetime 3");
     
