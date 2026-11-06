@@ -94,7 +94,9 @@ public void OnPluginStart()
     g_cvEndMatchVoteMap = CreateConVar("wm_endmatch_votemap", "1", "Start vote for the next map at the end of a match.", FCVAR_NONE, true, 0.0, true, 1.0);
     g_cvVoteTime        = CreateConVar("wm_endmatch_vote_time", "45", "Time in seconds for map vote countdown.", FCVAR_NONE, true, 5.0, true, 90.0);
     g_cvExcludeRecent   = CreateConVar("wm_endmatch_exclude_recent", "3", "Number of recently played maps to exclude from the vote.", FCVAR_NONE, true, 0.0);
-    
+
+    AutoExecConfig(true, "warmod_manager_endmapvote");
+
     g_aRecentMaps = new ArrayList(ByteCountToCells(64));
 
     RegConsoleCmd("warmod_nominate", Command_Nominate, "Nominate a map");
