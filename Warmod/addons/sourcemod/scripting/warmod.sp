@@ -393,6 +393,11 @@ public OnPluginStart()
 	HookUserMessage(GetUserMessageId("SendAudio"), MessageHandler, true);
 	HookUserMessage(GetUserMessageId("TextMsg"), MessageHandler, true);
 	HookUserMessage(GetUserMessageId("RadioText"), Hook_RadioText, true);
+	new UserMsg:vgui_msg = GetUserMessageId("VGUIMenu");
+	if (vgui_msg != INVALID_MESSAGE_ID)
+	{
+		HookUserMessage(vgui_msg, Hook_VGUIMenuWarmup, true);
+	}
 
 	HookEvent("round_start", Event_Round_Start);
 	HookEvent("round_end", Event_Round_End, EventHookMode_Pre);
@@ -574,6 +579,14 @@ public OnClientPutInServer(client)
 	g_iJoinClassRetry[client] = 0;
 	g_hSpawnProtectionTimer[client] = INVALID_HANDLE;
 	SDKHook(client, SDKHook_OnTakeDamage, Hook_OnTakeDamage);
+
+	if (!IsFakeClient(client))
+	{
+		new userid = GetClientUserId(client);
+		CreateTimer(1.0, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
+		CreateTimer(2.5, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
+		CreateTimer(5.0, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
+	}
 }
 
 /* OnClientDisconnect */
@@ -1960,6 +1973,32 @@ public Event_Player_Spawn(Handle:event, const String:name[], bool:dontBroadcast)
 
 	if (client <= 0 || client > MaxClients || !IsClientInGame(client)) return;
 
+	if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+	{
+		SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+	{
+		SetEntProp(client, Prop_Send, "m_iObserverMode", 0);
+	}
+	if (HasEntProp(client, Prop_Send, "m_hRagdoll"))
+	{
+		new ragdoll = GetEntPropEnt(client, Prop_Send, "m_hRagdoll");
+		if (ragdoll > 0 && IsValidEntity(ragdoll))
+		{
+			AcceptEntityInput(ragdoll, "Kill");
+		}
+		SetEntPropEnt(client, Prop_Send, "m_hRagdoll", -1);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+	{
+		SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
+	}
+
+	ScheduleCloseSpectatorPanels(client);
+
+	g_bAwaitingWarmupClass[client] = false;
+
 	if (CaptainsFightActive())
 	{
 		SetEntData(client, g_i_account, 0);
@@ -2064,15 +2103,28 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 	{
 		RemoveSpawnProtection(dead);
 	}
-	new bool:victim_waiting = (dead > 0 && IsClientInGame(dead) && !IsPlayerAlive(dead)
-		&& HasEntProp(dead, Prop_Send, "m_iClass") && GetEntProp(dead, Prop_Send, "m_iClass") == 0);
-
 	if (!g_live && !g_t_knife)
 	{
-		if (GetConVarBool(g_h_warmup_respawn) && !victim_waiting
-			&& !g_bAwaitingWarmupClass[dead])
+		new bool:bSelectingClass = (dead > 0 && dead <= MaxClients && g_bAwaitingWarmupClass[dead]);
+		if (!bSelectingClass && dead > 0 && dead <= MaxClients && IsClientInGame(dead))
 		{
-			CreateTimer(0.2, Timer_WarmupRespawn, GetEventInt(event, "userid"));
+			if (HasEntProp(dead, Prop_Send, "m_iJoiningState") && GetEntProp(dead, Prop_Send, "m_iJoiningState") != 0)
+			{
+				bSelectingClass = true;
+			}
+			else if (HasEntProp(dead, Prop_Send, "m_iClass") && GetEntProp(dead, Prop_Send, "m_iClass") == 0)
+			{
+				bSelectingClass = true;
+			}
+		}
+
+		if (bSelectingClass)
+		{
+			/* Player is selecting class from menu, do not auto-respawn */
+		}
+		else if (GetConVarBool(g_h_warmup_respawn) && dead > 0 && IsClientInGame(dead) && GetClientTeam(dead) > 1)
+		{
+			CreateTimer(0.5, Timer_WarmupRespawn, GetEventInt(event, "userid"));
 		}
 	}
 
@@ -2193,8 +2245,7 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 			CreateTimer(6.0, SetSpecTimer, victim, TIMER_FLAG_NO_MAPCHANGE);
 		}
 	}
-	else if (GetConVarBool(g_h_warmup_respawn) && !g_t_knife && !victim_waiting
-		&& !g_bAwaitingWarmupClass[dead])
+	else if (GetConVarBool(g_h_warmup_respawn) && !g_t_knife && dead > 0 && IsClientInGame(dead) && GetClientTeam(dead) > 1 && !g_bAwaitingWarmupClass[dead])
 	{
 		CreateTimer(0.5, Timer_WarmupRespawn, GetEventInt(event, "userid"), TIMER_FLAG_NO_MAPCHANGE);
 	}
@@ -2288,6 +2339,14 @@ public Event_Player_Team(Handle:event, const String:name[], bool:dontBroadcast)
 			&& GetConVarBool(g_h_warmup_respawn) && new_team > 1)
 		{
 			g_bAwaitingWarmupClass[client] = true;
+			if (HasEntProp(client, Prop_Send, "m_iClass"))
+			{
+				SetEntProp(client, Prop_Send, "m_iClass", 0);
+			}
+			if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+			{
+				SetEntProp(client, Prop_Send, "m_iJoiningState", 1);
+			}
 		}
 		else if (old_team != new_team)
 		{
@@ -2320,6 +2379,25 @@ public Action:Listener_JoinClass(client, const String:command[], args)
 	if (client > 0 && client <= MaxClients && IsClientInGame(client)
 		&& !g_match && !g_live && !g_t_knife && GetConVarBool(g_h_warmup_respawn))
 	{
+		if (IsPlayerAlive(client))
+		{
+			return Plugin_Handled;
+		}
+
+		if (args > 0)
+		{
+			decl String:classArg[8];
+			GetCmdArg(1, classArg, sizeof(classArg));
+			new classId = StringToInt(classArg);
+			if (classId >= 1 && classId <= 4)
+			{
+				if (HasEntProp(client, Prop_Send, "m_iClass"))
+				{
+					SetEntProp(client, Prop_Send, "m_iClass", classId);
+				}
+			}
+		}
+
 		g_iJoinClassRetry[client] = 0;
 		RequestFrame(Frame_JoinClassRespawn, GetClientUserId(client));
 	}
@@ -2350,15 +2428,46 @@ public void Frame_JoinClassRespawn(any userid)
 		return;
 	}
 
+	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+	{
+		SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
+	}
 	if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
 	{
-		if (g_iJoinClassRetry[client] < 4)
-		{
-			g_iJoinClassRetry[client]++;
-			RequestFrame(Frame_JoinClassRespawn, userid);
-		}
-		return;
+		SetEntProp(client, Prop_Send, "m_iClass", 1);
 	}
+
+	new Handle:kvClose = CreateKeyValues("data");
+	ShowVGUIPanel(client, "class_ter", kvClose, false);
+	ShowVGUIPanel(client, "class_ct", kvClose, false);
+	ShowVGUIPanel(client, "team", kvClose, false);
+	CloseHandle(kvClose);
+
+	if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+	{
+		SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+	{
+		SetEntProp(client, Prop_Send, "m_iObserverMode", 0);
+	}
+	if (HasEntProp(client, Prop_Send, "m_hRagdoll"))
+	{
+		new ragdoll = GetEntPropEnt(client, Prop_Send, "m_hRagdoll");
+		if (ragdoll > 0 && IsValidEntity(ragdoll))
+		{
+			AcceptEntityInput(ragdoll, "Kill");
+		}
+		SetEntPropEnt(client, Prop_Send, "m_hRagdoll", -1);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+	{
+		SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
+	}
+
+	ScheduleCloseSpectatorPanels(client);
+
+	g_bAwaitingWarmupClass[client] = false;
 
 	g_iJoinClassRetry[client] = 0;
 	g_bAwaitingWarmupClass[client] = false;
@@ -3847,6 +3956,29 @@ public Action:ChooseTeam(client, args)
 
 	if (!g_match)
 	{
+		if (client > 0 && client <= MaxClients && IsClientInGame(client) && !g_live && !g_t_knife && GetConVarBool(g_h_warmup_respawn))
+		{
+			if (args > 0)
+			{
+				decl String:teamArg[16];
+				GetCmdArg(1, teamArg, sizeof(teamArg));
+				new target = StringToInt(teamArg);
+				if (StrEqual(teamArg, "t", false) || StrEqual(teamArg, "terrorist", false) || StrEqual(teamArg, "2")) target = 2;
+				else if (StrEqual(teamArg, "ct", false) || StrEqual(teamArg, "counter-terrorist", false) || StrEqual(teamArg, "3")) target = 3;
+				if (target > 1 && target != GetClientTeam(client))
+				{
+					g_bAwaitingWarmupClass[client] = true;
+					if (HasEntProp(client, Prop_Send, "m_iClass"))
+					{
+						SetEntProp(client, Prop_Send, "m_iClass", 0);
+					}
+					if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+					{
+						SetEntProp(client, Prop_Send, "m_iJoiningState", 1);
+					}
+				}
+			}
+		}
 		return Plugin_Continue;
 	}
 
@@ -5123,6 +5255,10 @@ public Action:RemoveRagdoll(Handle:timer, any:victim)
 		{
 			RemoveEdict(player_ragdoll);
 		}
+		if (HasEntProp(victim, Prop_Send, "m_hRagdoll"))
+		{
+			SetEntPropEnt(victim, Prop_Send, "m_hRagdoll", -1);
+		}
 	}
 }
 
@@ -5338,6 +5474,91 @@ public Action:Event_ServerCvar(Handle:event, const String:name[], bool:dontBroad
 	if (GetConVarBool(g_h_cvar_hide))
 	{
 		SetEventBroadcast(event, true);
+	}
+	return Plugin_Continue;
+}
+
+stock CloseSpectatorPanels(client)
+{
+	if (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client))
+	{
+		new Handle:kv = CreateKeyValues("data");
+		ShowVGUIPanel(client, "specgui", kv, false);
+		ShowVGUIPanel(client, "specmenu", kv, false);
+		ShowVGUIPanel(client, "overview", kv, false);
+		ShowVGUIPanel(client, "class_ter", kv, false);
+		ShowVGUIPanel(client, "class_ct", kv, false);
+		ShowVGUIPanel(client, "team", kv, false);
+		CloseHandle(kv);
+
+		ClientCommand(client, "spec_mode 0; cancelselect");
+
+		if (IsPlayerAlive(client))
+		{
+			if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+			{
+				SetEntProp(client, Prop_Send, "m_iObserverMode", 0);
+			}
+			if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+			{
+				SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+			}
+		}
+	}
+}
+
+public Action:Timer_DelayedClosePanels(Handle:timer, any:userid)
+{
+	new client = GetClientOfUserId(userid);
+	if (client > 0 && IsClientInGame(client))
+	{
+		CloseSpectatorPanels(client);
+	}
+	return Plugin_Stop;
+}
+
+stock ScheduleCloseSpectatorPanels(client)
+{
+	if (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client))
+	{
+		CloseSpectatorPanels(client);
+		new userid = GetClientUserId(client);
+		CreateTimer(0.1, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
+		CreateTimer(0.3, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
+		CreateTimer(0.7, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
+	}
+}
+
+public Action:Hook_VGUIMenuWarmup(UserMsg:msg_id, Handle:bf, const players[], playersNum, bool:reliable, bool:init)
+{
+	decl String:menuName[32];
+	BfReadString(bf, menuName, sizeof(menuName));
+	new bool:bShow = bool:BfReadByte(bf);
+
+	if (StrEqual(menuName, "specgui", false) || StrEqual(menuName, "specmenu", false) || StrEqual(menuName, "overview", false))
+	{
+		/* If the message is hiding the panel (bShow == false), ALWAYS allow it to reach the client! */
+		if (!bShow)
+		{
+			return Plugin_Continue;
+		}
+
+		/* If the engine is attempting to SHOW the panel (bShow == true): */
+		/* Block it during warmup / non-live matches */
+		if (!g_live && !g_match)
+		{
+			return Plugin_Handled;
+		}
+
+		/* Block it if the player receiving the message is alive */
+		if (playersNum > 0)
+		{
+			new client = players[0];
+			if (client > 0 && client <= MaxClients && IsClientInGame(client) && IsPlayerAlive(client))
+			{
+				return Plugin_Handled;
+			}
+		}
 	}
 	return Plugin_Continue;
 }
@@ -5617,11 +5838,50 @@ public Action:Timer_WarmupRespawn(Handle:timer, any:userid)
 	if (g_live) return Plugin_Stop;
 
 	new client = GetClientOfUserId(userid);
-	if (client > 0 && IsClientInGame(client) && g_bAwaitingWarmupClass[client]) return Plugin_Stop;
-	if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0) return Plugin_Stop;
+	if (client <= 0 || !IsClientInGame(client)) return Plugin_Stop;
 
-	if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1)
+	if (g_bAwaitingWarmupClass[client])
 	{
+		return Plugin_Stop;
+	}
+
+	if (HasEntProp(client, Prop_Send, "m_iJoiningState") && GetEntProp(client, Prop_Send, "m_iJoiningState") != 0)
+	{
+		return Plugin_Stop;
+	}
+
+	if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
+	{
+		return Plugin_Stop;
+	}
+
+	if (!IsPlayerAlive(client) && GetClientTeam(client) > 1)
+	{
+		if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+		{
+			SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
+		}
+
+		if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+		{
+			SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+		}
+		if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+		{
+			SetEntProp(client, Prop_Send, "m_iObserverMode", 0);
+		}
+		if (HasEntProp(client, Prop_Send, "m_hRagdoll"))
+		{
+			new ragdoll = GetEntPropEnt(client, Prop_Send, "m_hRagdoll");
+			if (ragdoll > 0 && IsValidEntity(ragdoll))
+			{
+				AcceptEntityInput(ragdoll, "Kill");
+			}
+			SetEntPropEnt(client, Prop_Send, "m_hRagdoll", -1);
+		}
+
+		ScheduleCloseSpectatorPanels(client);
+
 		CS_RespawnPlayer(client);
 		CreateTimer(0.3, Timer_SafeStrip, client, TIMER_FLAG_NO_MAPCHANGE);
 		GiveSpawnProtection(client);
@@ -5635,6 +5895,7 @@ public Action:Timer_SafeStrip(Handle:timer, any:client)
 {
     if (IsClientInGame(client) && IsPlayerAlive(client))
     {
+        CloseSpectatorPanels(client);
 
         if (CaptainsFightActive() || g_t_knife)
         {
