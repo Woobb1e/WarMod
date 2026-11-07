@@ -10,7 +10,7 @@
 
 native bool Warmod_IsCaptain(int client);
 
-#define PLUGIN_VERSION "1.6.3"
+#define PLUGIN_VERSION "1.6.4"
 
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
@@ -42,6 +42,8 @@ bool    g_bClassMenuOpen[MAXPLAYERS + 1];
 bool    g_bCaptainPhaseLateJoin[MAXPLAYERS + 1];
 bool    g_bCaptainSpectatorMovePending[MAXPLAYERS + 1];
 bool    g_bLateJoinSpawnBlocked[MAXPLAYERS + 1];
+bool    g_bPlayerDiedThisRound[MAXPLAYERS + 1];
+bool    g_bPlayerSpawnedThisRound[MAXPLAYERS + 1];
 bool    g_bSwapSeen;
 float   g_flRoundStartTime;
 bool    g_bBombPlanted;
@@ -86,11 +88,7 @@ public void OnPluginStart()
 	AddCommandListener(Listener_JoinClass, "joinclass");
 	AddCommandListener(Listener_JoinTeam,  "spectate");
 
-	UserMsg umsg = GetUserMessageId("VGUIMenu");
-	if (umsg != INVALID_MESSAGE_ID)
-	{
-		HookUserMessage(umsg, Hook_VGUIMenu, true);
-	}
+
 }
 
 public void OnAllPluginsLoaded()
@@ -112,6 +110,8 @@ public void OnMapStart()
 		g_bSpectatorRoutePending[i] = false;
 		g_bAutoAssignPending[i] = false;
 		g_bClassMenuOpen[i] = false;
+		g_bPlayerDiedThisRound[i] = false;
+		g_bPlayerSpawnedThisRound[i] = false;
 	}
 	g_bSwapSeen = false;
 	g_flRoundStartTime = 0.0;
@@ -150,6 +150,8 @@ public void OnClientDisconnect(int client)
 		g_bCaptainPhaseLateJoin[client] = false;
 		g_bCaptainSpectatorMovePending[client] = false;
 		g_bLateJoinSpawnBlocked[client] = false;
+		g_bPlayerDiedThisRound[client] = false;
+		g_bPlayerSpawnedThisRound[client] = false;
 		g_iPendingClass[client] = 0;
 	}
 
@@ -171,6 +173,8 @@ public void OnClientPutInServer(int client)
 		g_bCaptainSpectatorMovePending[client] = false;
 		g_iPendingClass[client] = 0;
 		g_bLateJoinSpawnBlocked[client] = false;
+		g_bPlayerDiedThisRound[client] = false;
+		g_bPlayerSpawnedThisRound[client] = false;
 	}
 }
 
@@ -379,29 +383,6 @@ public Action Timer_PushNativeClassMenu(Handle timer, DataPack dp)
 	return Plugin_Stop;
 }
 
-public Action Hook_VGUIMenu(UserMsg msg_id, BfRead bf, const int[] players, int playersNum, bool reliable, bool init)
-{
-	if (!HelperEnabled() || playersNum <= 0)
-	{
-		return Plugin_Continue;
-	}
-
-	int client = players[0];
-	if (client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
-	{
-		return Plugin_Continue;
-	}
-
-	char menuName[32];
-	bf.ReadString(menuName, sizeof(menuName));
-
-	if (HelperDebugEnabled())
-	{
-		PrintToServer("[WMHelper DBG] VGUIMenu hook: %s passing through for %N", menuName, client);
-	}
-
-	return Plugin_Continue;
-}
 
 public Action Listener_JoinGame(int client, const char[] command, int argc)
 {
@@ -438,10 +419,14 @@ void RemovePlayerRagdoll(int client)
 		return;
 	}
 
-	int ragdoll = GetEntPropEnt(client, Prop_Send, "m_hRagdoll");
-	if (ragdoll > 0 && IsValidEntity(ragdoll))
+	if (HasEntProp(client, Prop_Send, "m_hRagdoll"))
 	{
-		AcceptEntityInput(ragdoll, "Kill");
+		int ragdoll = GetEntPropEnt(client, Prop_Send, "m_hRagdoll");
+		if (ragdoll > 0 && IsValidEntity(ragdoll))
+		{
+			AcceptEntityInput(ragdoll, "Kill");
+		}
+		SetEntPropEnt(client, Prop_Send, "m_hRagdoll", -1);
 	}
 }
 
@@ -620,7 +605,11 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 
 	if (new_team > 1 && !g_bAutoAssignPending[client])
 	{
-		if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
+		if (!g_bLive && !g_bMatchLive)
+		{
+			DisplayClassMenuSafe(client, new_team);
+		}
+		else if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
 		{
 			if (HelperDebugEnabled())
 			{
@@ -633,6 +622,12 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 
 public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
 {
+	int client = GetClientOfUserId(event.GetInt("userid"));
+	if (client > 0 && client <= MaxClients)
+	{
+		g_bPlayerDiedThisRound[client] = true;
+	}
+
 	if (g_bLive || g_bMatchLive)
 	{
 		return;
@@ -667,16 +662,45 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 		return;
 	}
 
+	g_bPlayerSpawnedThisRound[client] = true;
+
+	RemovePlayerRagdoll(client);
+	if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+	{
+		SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+	{
+		SetEntProp(client, Prop_Send, "m_iObserverMode", 0);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+	{
+		SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
+	}
+
+	KeyValues kvClose = new KeyValues("data");
+	ShowVGUIPanel(client, "specgui", kvClose, false);
+	ShowVGUIPanel(client, "specmenu", kvClose, false);
+	ShowVGUIPanel(client, "overview", kvClose, false);
+	ShowVGUIPanel(client, "class_ter", kvClose, false);
+	ShowVGUIPanel(client, "class_ct", kvClose, false);
+	ShowVGUIPanel(client, "team", kvClose, false);
+	delete kvClose;
+
+	ClientCommand(client, "spec_mode 0; cancelselect");
+
 	if (g_bMatchLive && g_bLive && g_bLateJoinSpawnBlocked[client])
 	{
 		int team = GetClientTeam(client);
-		bool graceIsValid = g_flRoundStartTime > 0.0
+		bool graceIsValid = !g_bPlayerDiedThisRound[client]
+			&& g_flRoundStartTime > 0.0
 			&& GetGameTime() - g_flRoundStartTime <= 15.0
 			&& !IsBombPlanted()
 			&& (team == CS_TEAM_T || team == CS_TEAM_CT)
 			&& team > 1;
 		if (!graceIsValid)
 		{
+			ForcePlayerSuicide(client);
 			RequestFrame(Frame_SpectateTeammates, GetClientUserId(client));
 			return;
 		}
@@ -694,8 +718,6 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 	{
 		return;
 	}
-
-	RemovePlayerRagdoll(client);
 
 	if (!IsFakeClient(client) && g_bWaitingForClass[client] && HasEntProp(client, Prop_Send, "m_iClass"))
 	{
@@ -789,6 +811,8 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		g_bLateJoinSpawnBlocked[client] = false;
+		g_bPlayerDiedThisRound[client] = false;
+		g_bPlayerSpawnedThisRound[client] = false;
 	}
 
 	for (int i = 1; i <= MaxClients; i++)
@@ -808,6 +832,15 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 				g_iPendingClass[i] = 0;
 				if (!IsPlayerAlive(i))
 				{
+					RemovePlayerRagdoll(i);
+					if (HasEntProp(i, Prop_Send, "m_hObserverTarget"))
+					{
+						SetEntPropEnt(i, Prop_Send, "m_hObserverTarget", -1);
+					}
+					if (HasEntProp(i, Prop_Send, "m_iObserverMode"))
+					{
+						SetEntProp(i, Prop_Send, "m_iObserverMode", 0);
+					}
 					CS_RespawnPlayer(i);
 					CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(i), TIMER_FLAG_NO_MAPCHANGE);
 				}
@@ -862,6 +895,18 @@ void SetChosenClassAndFinalize(int client, int classId)
 		SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
 	}
 	g_bWaitingForClass[client] = false;
+	g_bClassMenuOpen[client] = false;
+
+	KeyValues kvClose = new KeyValues("data");
+	ShowVGUIPanel(client, "specgui", kvClose, false);
+	ShowVGUIPanel(client, "specmenu", kvClose, false);
+	ShowVGUIPanel(client, "overview", kvClose, false);
+	ShowVGUIPanel(client, "class_ter", kvClose, false);
+	ShowVGUIPanel(client, "class_ct", kvClose, false);
+	ShowVGUIPanel(client, "team", kvClose, false);
+	delete kvClose;
+
+	ClientCommand(client, "spec_mode 0; cancelselect");
 }
 
 public Action Timer_GracePeriodRespawn(Handle timer, any userid)
@@ -878,6 +923,7 @@ public Action Timer_GracePeriodRespawn(Handle timer, any userid)
 	}
 
 	if (!g_bMatchLive || !g_bLive || GetClientTeam(client) < CS_TEAM_T || GetClientTeam(client) > CS_TEAM_CT
+		|| g_bPlayerDiedThisRound[client] || g_bPlayerSpawnedThisRound[client]
 		|| g_flRoundStartTime <= 0.0 || GetGameTime() - g_flRoundStartTime > 15.0 || IsBombPlanted())
 	{
 		RequestFrame(Frame_SpectateTeammates, userid);
@@ -885,6 +931,30 @@ public Action Timer_GracePeriodRespawn(Handle timer, any userid)
 	}
 
 	g_bLateJoinSpawnBlocked[client] = false;
+	RemovePlayerRagdoll(client);
+	if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+	{
+		SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+	{
+		SetEntProp(client, Prop_Send, "m_iObserverMode", 0);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+	{
+		SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
+	}
+
+	KeyValues kvClose = new KeyValues("data");
+	ShowVGUIPanel(client, "specgui", kvClose, false);
+	ShowVGUIPanel(client, "specmenu", kvClose, false);
+	ShowVGUIPanel(client, "overview", kvClose, false);
+	ShowVGUIPanel(client, "class_ter", kvClose, false);
+	ShowVGUIPanel(client, "class_ct", kvClose, false);
+	ShowVGUIPanel(client, "team", kvClose, false);
+	delete kvClose;
+
+	ClientCommand(client, "spec_mode 0; cancelselect");
 	CS_RespawnPlayer(client);
 	CreateTimer(0.1, Timer_EnsureDefaultWeapons, userid, TIMER_FLAG_NO_MAPCHANGE);
 	return Plugin_Stop;
@@ -936,7 +1006,7 @@ void SetClientSpectateTeammates(int client)
 	{
 		SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", target);
 	}
-	FakeClientCommand(client, "spec_mode 4");
+	FakeClientCommand(client, "spec_mode 1");
 	if (target != -1)
 	{
 		FakeClientCommand(client, "spec_next");
@@ -1128,6 +1198,20 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 		return Plugin_Stop;
 	}
 
+	if (target_team != current_team && (target_team == CS_TEAM_T || target_team == CS_TEAM_CT))
+	{
+		g_bWaitingForClass[client] = true;
+		g_bClassMenuOpen[client] = false;
+		if (HasEntProp(client, Prop_Send, "m_iClass"))
+		{
+			SetEntProp(client, Prop_Send, "m_iClass", 0);
+		}
+		if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+		{
+			SetEntProp(client, Prop_Send, "m_iJoiningState", JOINSTATE_PICKING_CLASS);
+		}
+	}
+
 	return Plugin_Continue;
 }
 
@@ -1206,8 +1290,13 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 
 		float elapsed = (g_flRoundStartTime > 0.0) ? (GetGameTime() - g_flRoundStartTime) : 999.0;
 		bool bombPlanted = IsBombPlanted();
+		bool canGraceRespawn = !g_bPlayerDiedThisRound[client]
+			&& !g_bPlayerSpawnedThisRound[client]
+			&& g_flRoundStartTime > 0.0
+			&& elapsed <= 15.0
+			&& !bombPlanted;
 
-		if (g_flRoundStartTime > 0.0 && elapsed <= 15.0 && !bombPlanted)
+		if (canGraceRespawn)
 		{
 			SetChosenClassAndFinalize(client, classId);
 			g_iPendingClass[client] = 0;
@@ -1237,8 +1326,25 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 			g_bLive ? 1 : 0, g_bMatchLive ? 1 : 0);
 	}
 
-	if (!g_bLive && !g_bMatchLive && GetClientTeam(client) > 1 && !IsPlayerAlive(client))
+	if (!g_bLive && !g_bMatchLive && GetClientTeam(client) > 1)
 	{
+		if (IsPlayerAlive(client))
+		{
+			return Plugin_Handled;
+		}
+
+		int classId = 1;
+		if (argc > 0)
+		{
+			char classArg[8];
+			GetCmdArg(1, classArg, sizeof(classArg));
+			classId = StringToInt(classArg);
+		}
+		if (classId < 1 || classId > 4)
+		{
+			classId = 1;
+		}
+		SetChosenClassAndFinalize(client, classId);
 		CreateTimer(0.2, Timer_RespawnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 	}
 	return Plugin_Continue;
@@ -1254,12 +1360,39 @@ public Action Timer_RespawnClassChosen(Handle timer, int userid)
 		return Plugin_Stop;
 	}
 
+	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+	{
+		SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
+	}
 	if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
 	{
-		return Plugin_Stop;
+		SetEntProp(client, Prop_Send, "m_iClass", 1);
 	}
 
 	RemovePlayerRagdoll(client);
+	if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+	{
+		SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+	{
+		SetEntProp(client, Prop_Send, "m_iObserverMode", 0);
+	}
+	if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
+	{
+		SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
+	}
+
+	KeyValues kvClose = new KeyValues("data");
+	ShowVGUIPanel(client, "specgui", kvClose, false);
+	ShowVGUIPanel(client, "specmenu", kvClose, false);
+	ShowVGUIPanel(client, "overview", kvClose, false);
+	ShowVGUIPanel(client, "class_ter", kvClose, false);
+	ShowVGUIPanel(client, "class_ct", kvClose, false);
+	ShowVGUIPanel(client, "team", kvClose, false);
+	delete kvClose;
+
+	ClientCommand(client, "spec_mode 0; cancelselect");
 	CS_RespawnPlayer(client);
 	CreateTimer(0.1, Timer_EnsureDefaultWeapons, userid, TIMER_FLAG_NO_MAPCHANGE);
 
