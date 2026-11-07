@@ -11,7 +11,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.8.6"
+#define PLUGIN_VERSION "2.8.7"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
@@ -1330,6 +1330,24 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
     int client = GetClientOfUserId(event.GetInt("userid"));
     if (client <= 0 || !IsClientInGame(client)) return;
 
+    if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+    {
+        SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+    }
+    if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+    {
+        SetEntProp(client, Prop_Send, "m_iObserverMode", 0);
+    }
+    if (HasEntProp(client, Prop_Send, "m_hRagdoll"))
+    {
+        int ragdoll = GetEntPropEnt(client, Prop_Send, "m_hRagdoll");
+        if (ragdoll > 0 && IsValidEntity(ragdoll))
+        {
+            AcceptEntityInput(ragdoll, "Kill");
+        }
+        SetEntPropEnt(client, Prop_Send, "m_hRagdoll", -1);
+    }
+
     if (g_bCaptainsModeActive && g_iWinner == 0 && g_iLoser == 0)
     {
         if (client != g_iCaptainT && client != g_iCaptainCT) return;
@@ -2593,6 +2611,24 @@ void Captains_SpawnIfDead(int client)
     if (client <= 0 || !IsClientInGame(client)) return;
     if (GetClientTeam(client) <= 1) return;
     if (IsPlayerAlive(client)) return;
+
+    if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
+    {
+        SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+    }
+    if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
+    {
+        SetEntProp(client, Prop_Send, "m_iObserverMode", 0);
+    }
+    if (HasEntProp(client, Prop_Send, "m_hRagdoll"))
+    {
+        int ragdoll = GetEntPropEnt(client, Prop_Send, "m_hRagdoll");
+        if (ragdoll > 0 && IsValidEntity(ragdoll))
+        {
+            AcceptEntityInput(ragdoll, "Kill");
+        }
+        SetEntPropEnt(client, Prop_Send, "m_hRagdoll", -1);
+    }
 
     CS_RespawnPlayer(client);
 }
