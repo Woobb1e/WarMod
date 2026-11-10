@@ -486,6 +486,11 @@ void CheckCaptainActivation()
     if (g_bCaptainDraftAbandonPending) return;
     if (g_bCaptainsPlayed || g_bCaptainsModeActive || g_bMatchFinished) return;
     if (g_cvActive != null && !g_cvActive.BoolValue) return;
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_IsMatchLive") == FeatureStatus_Available && Warmod_IsMatchLive())
+    {
+        g_bCaptainsPlayed = true;
+        return;
+    }
         
     if (!g_bCaptainsModeActive && !g_bCaptainsChosen)
     {
@@ -1160,7 +1165,7 @@ public Action Command_JoinClass(int client, const char[] command, int args)
     int capStatus = (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
 
     if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 1
-        && capStatus != CAPTAIN_STATUS_IDLE)
+        && (capStatus == CAPTAIN_STATUS_SELECTING || capStatus == CAPTAIN_STATUS_DRAFTING))
     {
         CreateTimer(0.2, Timer_RespawnOnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
     }
@@ -1169,7 +1174,8 @@ public Action Command_JoinClass(int client, const char[] command, int args)
 
 public Action Timer_RespawnOnClassChosen(Handle timer, any userid)
 {
-    if ((g_cvCaptainStatus != null ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE) == CAPTAIN_STATUS_IDLE)
+    int capStatus = (g_cvCaptainStatus != null ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE);
+    if (capStatus != CAPTAIN_STATUS_SELECTING && capStatus != CAPTAIN_STATUS_DRAFTING)
     {
         return Plugin_Stop;
     }
@@ -1717,9 +1723,10 @@ public Action Command_TeamName(int client, int args)
     char name[64];
     GetCmdArgString(name, sizeof(name));
     StripQuotes(name);
-    if (name[0] == '\0' || strlen(name) > 8)
+    TrimString(name);
+    if (name[0] == '\0' || strlen(name) > 20)
     {
-        CPrintToChat(client, "%s Team names must contain 1 to 8 characters.", PREFIX);
+        CPrintToChat(client, "%s Team names must contain 1 to 20 characters.", PREFIX);
         return Plugin_Handled;
     }
 
