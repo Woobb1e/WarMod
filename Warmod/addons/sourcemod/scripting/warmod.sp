@@ -163,6 +163,8 @@ new bool:g_t_score = false;
 new bool:g_t_knife = true;
 new bool:g_t_had_knife = false;
 new bool:round_end = false;
+new bool:g_bRoundFreezeEnded = false;
+new bool:g_bSpawnedThisRound[MAXPLAYERS + 1];
 new Handle:g_hHudSync = INVALID_HANDLE;
 new Handle:g_half_auto_timer = INVALID_HANDLE;
 new bool:g_bCleanWeaponsDirty = false;
@@ -576,6 +578,7 @@ public OnClientPutInServer(client)
 	g_bInfoPanelOpen[client] = false;
 	g_bSpawnProtected[client] = false;
 	g_bAwaitingWarmupClass[client] = false;
+	g_bSpawnedThisRound[client] = false;
 	g_iJoinClassRetry[client] = 0;
 	g_hSpawnProtectionTimer[client] = INVALID_HANDLE;
 	SDKHook(client, SDKHook_OnTakeDamage, Hook_OnTakeDamage);
@@ -598,6 +601,7 @@ public OnClientDisconnect(client)
 	g_cancel_list[client] = false;
 	g_bInfoPanelOpen[client] = false;
 	g_bAwaitingWarmupClass[client] = false;
+	g_bSpawnedThisRound[client] = false;
 	g_iJoinClassRetry[client] = 0;
 	user_damage[client][0] = '\0';
 
@@ -1602,7 +1606,13 @@ public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 		RestorePlayerScores();
 	}
 	round_end = false;
+	g_bRoundFreezeEnded = false;
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		g_bSpawnedThisRound[i] = false;
+	}
 	ResetSwitchCameraTimers();
+	CreateTimer(0.2, Timer_RoundStartLateJoinerRespawn, _, TIMER_FLAG_NO_MAPCHANGE);
 
 	if (!IsActive(0, true)) return;
 
@@ -1621,7 +1631,7 @@ public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 
 	if (!g_live)
 	{
-		if (!g_live && !g_t_knife)
+		if (!g_live && !g_match && !g_t_knife)
 		{
 			SyncScoreboard();
 		}
@@ -1718,6 +1728,62 @@ public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 	}
 }
 
+public Action:Timer_RoundStartLateJoinerRespawn(Handle:timer)
+{
+	if (round_end || g_bRoundFreezeEnded || IsCaptainPhaseRunning())
+	{
+		return Plugin_Stop;
+	}
+
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		if (IsClientInGame(i) && !IsFakeClient(i))
+		{
+			new team = GetClientTeam(i);
+			if ((team == 2 || team == 3) && !IsPlayerAlive(i))
+			{
+				if (HasEntProp(i, Prop_Send, "m_iClass"))
+				{
+					new classId = GetEntProp(i, Prop_Send, "m_iClass");
+					if (classId <= 0 || classId > 4)
+					{
+						SetEntProp(i, Prop_Send, "m_iClass", 1);
+					}
+				}
+
+				if (HasEntProp(i, Prop_Send, "m_iJoiningState"))
+				{
+					SetEntProp(i, Prop_Send, "m_iJoiningState", 0);
+				}
+
+				if (HasEntProp(i, Prop_Send, "m_hObserverTarget"))
+				{
+					SetEntPropEnt(i, Prop_Send, "m_hObserverTarget", -1);
+				}
+				if (HasEntProp(i, Prop_Send, "m_iObserverMode"))
+				{
+					SetEntProp(i, Prop_Send, "m_iObserverMode", 0);
+				}
+				if (HasEntProp(i, Prop_Send, "m_hRagdoll"))
+				{
+					new ragdoll = GetEntPropEnt(i, Prop_Send, "m_hRagdoll");
+					if (ragdoll > 0 && IsValidEntity(ragdoll))
+					{
+						AcceptEntityInput(ragdoll, "Kill");
+					}
+					SetEntPropEnt(i, Prop_Send, "m_hRagdoll", -1);
+				}
+
+				ScheduleCloseSpectatorPanels(i);
+
+				g_bSpawnedThisRound[i] = true;
+				CS_RespawnPlayer(i);
+			}
+		}
+	}
+	return Plugin_Stop;
+}
+
 /* AskTeamMoney */
 
 public Action:AskTeamMoney(client, args)
@@ -1781,13 +1847,14 @@ stock ShowTeamMoney(client)
 
 public Action:Event_Round_End(Handle:event, const String:name[], bool:dontBroadcast)
 {
-	if (!g_live && !g_t_knife)
+	if (!g_live && !g_match && !g_t_knife)
 	{
 		SyncScoreboard();
 		return Plugin_Handled;
 	}
 
 	round_end = true;
+	g_bRoundFreezeEnded = false;
 
 	ResetSwitchCameraTimers();
 
@@ -1861,7 +1928,7 @@ public Action:Event_Round_End(Handle:event, const String:name[], bool:dontBroadc
 
 public OnGameFrame()
 {
-	if (!g_live && !g_t_knife)
+	if (!g_live && !g_match && !g_t_knife)
 	{
 		for (new t = 2; t <= 3; t++)
 		{
@@ -1929,6 +1996,8 @@ public Event_Round_Restart(Handle:cvar, const String:oldVal[], const String:newV
 
 public Event_Round_Freeze_End(Handle:event, const String:name[], bool:dontBroadcast)
 {
+	g_bRoundFreezeEnded = true;
+
 	if (!IsActive(0, true))
 	{
 		return;
@@ -1973,6 +2042,9 @@ public Event_Player_Spawn(Handle:event, const String:name[], bool:dontBroadcast)
 
 	if (client <= 0 || client > MaxClients || !IsClientInGame(client)) return;
 
+	new team = GetClientTeam(client);
+	if (team <= 1) return;
+
 	if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
 	{
 		SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
@@ -2004,12 +2076,30 @@ public Event_Player_Spawn(Handle:event, const String:name[], bool:dontBroadcast)
 		SetEntData(client, g_i_account, 0);
 	}
 
-	if (g_live || g_t_knife)
+	if (IsCaptainPhaseRunning())
 	{
-		RemoveSpawnProtection(client);
+		g_bSpawnedThisRound[client] = true;
 		return;
 	}
 
+	if (g_live || g_t_knife)
+	{
+		RemoveSpawnProtection(client);
+
+		/* If match is live and this spawn is occurring mid-round (after freezetime ended): */
+		if (g_live && g_match && !g_t_knife && !round_end && g_bRoundFreezeEnded && !g_bSpawnedThisRound[client] && !IsCaptainPhaseRunning())
+		{
+			ForcePlayerSuicide(client);
+			ScheduleCloseSpectatorPanels(client);
+			WM_CPrintToChat(client, "[WM] You joined mid-round. You will spawn at the start of the next round.");
+			return;
+		}
+
+		g_bSpawnedThisRound[client] = true;
+		return;
+	}
+
+	g_bSpawnedThisRound[client] = true;
 	GiveSpawnProtection(client);
 }
 
@@ -2103,7 +2193,7 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 	{
 		RemoveSpawnProtection(dead);
 	}
-	if (!g_live && !g_t_knife)
+	if (!g_live && !g_match && !g_t_knife)
 	{
 		new bool:bSelectingClass = (dead > 0 && dead <= MaxClients && g_bAwaitingWarmupClass[dead]);
 		if (!bSelectingClass && dead > 0 && dead <= MaxClients && IsClientInGame(dead))
@@ -2245,12 +2335,8 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 			CreateTimer(6.0, SetSpecTimer, victim, TIMER_FLAG_NO_MAPCHANGE);
 		}
 	}
-	else if (GetConVarBool(g_h_warmup_respawn) && !g_t_knife && dead > 0 && IsClientInGame(dead) && GetClientTeam(dead) > 1 && !g_bAwaitingWarmupClass[dead])
-	{
-		CreateTimer(0.5, Timer_WarmupRespawn, GetEventInt(event, "userid"), TIMER_FLAG_NO_MAPCHANGE);
-	}
 
-	if (!g_live && !g_t_knife)
+	if (!g_live && !g_match && !g_t_knife)
 	{
 		CreateTimer(0.0, RemoveRagdoll, victim, TIMER_FLAG_NO_MAPCHANGE);
 	}
@@ -3530,6 +3616,20 @@ stock bool:CaptainsFightActive()
 	return g_h_captains_fight_active != INVALID_HANDLE && GetConVarBool(g_h_captains_fight_active);
 }
 
+stock bool:IsCaptainPhaseRunning()
+{
+	new Handle:hStatus = FindConVar("wm_captain_status");
+	if (hStatus != INVALID_HANDLE)
+	{
+		new status = GetConVarInt(hStatus);
+		if (status >= 1 && status <= 8)
+		{
+			return true;
+		}
+	}
+	return CaptainsFightActive();
+}
+
 public OnCaptainsFightActiveChange(Handle:convar, const String:oldValue[], const String:newValue[])
 {
 	if (g_i_account == -1 || g_h_mp_startmoney == INVALID_HANDLE)
@@ -3607,6 +3707,12 @@ CheckReady()
 LiveOn3(bool:e_war)
 {
 	RemoveAllSpawnProtection();
+	g_bRoundFreezeEnded = false;
+	round_end = false;
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		g_bSpawnedThisRound[i] = false;
+	}
 	if (g_h_half_wait_timer != INVALID_HANDLE)
 	{
 		KillTimer(g_h_half_wait_timer);
@@ -3626,6 +3732,12 @@ LiveOn3(bool:e_war)
 ExecuteLiveOn3(bool:e_war)
 {
 	RemoveAllSpawnProtection();
+	g_bRoundFreezeEnded = false;
+	round_end = false;
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		g_bSpawnedThisRound[i] = false;
+	}
 
 	for (new i = 1; i <= MaxClients; i++)
 	{
@@ -5482,7 +5594,20 @@ stock CloseSpectatorPanels(client)
 {
 	if (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client))
 	{
+		new team = GetClientTeam(client);
 		new Handle:kv = CreateKeyValues("data");
+
+		if (team == 1)
+		{
+			/* For spectators, ALWAYS ensure specgui is active so spectator black bars & player info show */
+			ShowVGUIPanel(client, "specgui", kv, true);
+			ShowVGUIPanel(client, "class_ter", kv, false);
+			ShowVGUIPanel(client, "class_ct", kv, false);
+			ShowVGUIPanel(client, "team", kv, false);
+			CloseHandle(kv);
+			return;
+		}
+
 		ShowVGUIPanel(client, "specgui", kv, false);
 		ShowVGUIPanel(client, "specmenu", kv, false);
 		ShowVGUIPanel(client, "overview", kv, false);
@@ -5544,20 +5669,29 @@ public Action:Hook_VGUIMenuWarmup(UserMsg:msg_id, Handle:bf, const players[], pl
 		}
 
 		/* If the engine is attempting to SHOW the panel (bShow == true): */
-		/* Block it during warmup / non-live matches */
-		if (!g_live && !g_match)
-		{
-			return Plugin_Handled;
-		}
-
-		/* Block it if the player receiving the message is alive */
 		if (playersNum > 0)
 		{
 			new client = players[0];
-			if (client > 0 && client <= MaxClients && IsClientInGame(client) && IsPlayerAlive(client))
+			if (client > 0 && client <= MaxClients && IsClientInGame(client))
 			{
-				return Plugin_Handled;
+				/* Real spectators (team 1) or dead players in match should ALWAYS see specgui! */
+				if (GetClientTeam(client) == 1)
+				{
+					return Plugin_Continue;
+				}
+
+				/* Block it if the player receiving the message is alive */
+				if (IsPlayerAlive(client))
+				{
+					return Plugin_Handled;
+				}
 			}
+		}
+
+		/* Block it during warmup / non-live matches for alive players */
+		if (!g_live && !g_match)
+		{
+			return Plugin_Handled;
 		}
 	}
 	return Plugin_Continue;
@@ -5835,7 +5969,7 @@ public Action:CheckNames(Handle:timer, any:client)
 
 public Action:Timer_WarmupRespawn(Handle:timer, any:userid)
 {
-	if (g_live) return Plugin_Stop;
+	if (g_live || g_match || g_t_knife) return Plugin_Stop;
 
 	new client = GetClientOfUserId(userid);
 	if (client <= 0 || !IsClientInGame(client)) return Plugin_Stop;
@@ -6628,7 +6762,7 @@ public Native_CancelHalfAutoLive(Handle:plugin, numParams)
 
 public Action:CS_OnTerminateRound(&Float:delay, &CSRoundEndReason:reason)
 {
-	if (!g_live && !g_t_knife) 
+	if (!g_live && !g_match && !g_t_knife) 
 	{
 		return Plugin_Handled; 
 	}
@@ -7127,6 +7261,12 @@ public Action:Timer_FireLO3Forward(Handle:timer)
 public Action:Timer_RestoreAllScores(Handle:timer)
 {
 	g_live = true;
+	g_bRoundFreezeEnded = false;
+	round_end = false;
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		g_bSpawnedThisRound[i] = false;
+	}
 	RemoveAllSpawnProtection();
 
 	if (g_should_restore_player_scores)
