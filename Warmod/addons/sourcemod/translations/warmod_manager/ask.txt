@@ -39,7 +39,57 @@
 	}
 	"Already asking"
 	{
-		"en"	"{white}You already have a pending ask request."
+		"en"		"{white}You already have a pending ask request."
+	}
+	"Teammate disconnected auto ask"
+	{
+		"#format"	"{1:s}"
+		"en"		"{lightgreen}{1}{white} disconnected! Choose a replacement spectator."
+	}
+	"No spectators available for replacement"
+	{
+		"#format"	"{1:s}"
+		"en"		"{lightgreen}{1}{white} disconnected, but no spectators are available."
+	}
+	"Replaced disconnected"
+	{
+		"#format"	"{1:N},{2:s}"
+		"en"		"{lightgreen}{1}{white} has replaced disconnected player {lightgreen}{2}{white}!"
+	}
+	"Reclaimed spot from replacement"
+	{
+		"#format"	"{1:N},{2:N}"
+		"en"		"{lightgreen}{1}{white} has reconnected and reclaimed his spot from {lightgreen}{2}{white}!"
+	}
+	"Reclaimed spot"
+	{
+		"#format"	"{1:N}"
+		"en"		"{lightgreen}{1}{white} has reconnected and reclaimed his spot!"
+	}
+	"Returned to match"
+	{
+		"#format"	"{1:N}"
+		"en"		"{lightgreen}{1}{white} has reconnected and returned to his team!"
+	}
+	"Reconnect expired"
+	{
+		"en"		"{white}Your reconnect window to reclaim your spot has expired."
+	}
+	"Declined return"
+	{
+		"en"		"{white}You chose not to return to the match."
+	}
+	"Spot already filled"
+	{
+		"en"		"{white}This spot has already been filled by another player."
+	}
+	"Player already returned"
+	{
+		"en"		"{white}The original player has already returned to his spot."
+	}
+	"No spot to reclaim"
+	{
+		"en"		"{white}You do not have a reserved spot to reclaim."
 	}
 
 
@@ -49,6 +99,11 @@
 	{
 		"en"		"Select a spectator to replace you:"
 	}
+	"SelectSpectatorForDisc"
+	{
+		"#format"	"{1:s}"
+		"en"		"Select a spectator to replace {1}:"
+	}
 	"Send to all"
 	{
 		"en"		"Ask all"
@@ -57,6 +112,16 @@
 	{
 		"en"		"Requested"
 	}
+	"Replace Disconnected Option"
+	{
+		"#format"	"{1:s}"
+		"en"		"Replace disconnected: {1}"
+	}
+	"Replace Me Option"
+	{
+		"en"		"Ask someone to replace ME"
+	}
+
 
 	//--------------------(Panel)-----------------------
 
@@ -64,6 +129,28 @@
 	{
 		"#format"	"{1:N}"
 		"en"		"{1} wants you to replace him"
+	}
+	"Wants you to replace disconnected"
+	{
+		"#format"	"{1:s}"
+		"en"		"Replace disconnected player {1}?"
+	}
+	"Reclaim Spot Prompt"
+	{
+		"en"		"Do you want to return to your spot in the match?"
+	}
+	"Reclaim Spot From Prompt"
+	{
+		"#format"	"{1:s}"
+		"en"		"Do you want to reclaim your spot from {1}?"
+	}
+	"Yes Return"
+	{
+		"en"		"Yes, return to my spot"
+	}
+	"No Stay Spec"
+	{
+		"en"		"No, stay in spectators"
 	}
 	"Accept"
 	{
