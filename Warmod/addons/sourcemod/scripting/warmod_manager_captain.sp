@@ -11,7 +11,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION "2.8.7"
+#define PLUGIN_VERSION "2.8.9"
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
 #define CAPTAIN_CLASS_WAIT_TICKS 20
@@ -719,6 +719,23 @@ int Captains_GetRandomSpectator()
     return 0;
 }
 
+void PrintCaptainTeamLocked(int client)
+{
+    if (client <= 0 || !IsClientInGame(client)) return;
+    if (TranslationPhraseExists("Captain Team Locked"))
+    {
+        CPrintToChat(client, "%s %T", PREFIX, "Captain Team Locked", client);
+    }
+    else if (TranslationPhraseExists("Cannot change team"))
+    {
+        CPrintToChat(client, "%s %T", PREFIX, "Cannot change team", client);
+    }
+    else
+    {
+        CPrintToChat(client, "%s {white}Team change is locked during the Captains phase!", PREFIX);
+    }
+}
+
 public Action Command_JoinTeam(int client, const char[] command, int args)
 {
     if (!g_cvCaptainsMod.BoolValue || client <= 0 || client > MaxClients
@@ -839,7 +856,7 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
             // Players already picked by the draft stay on their team
             if (GetClientTeam(client) == CS_TEAM_T || GetClientTeam(client) == CS_TEAM_CT)
             {
-                CPrintToChat(client, "%s %T", PREFIX, "Captain Team Locked", client);
+                PrintCaptainTeamLocked(client);
                 return Plugin_Stop;
             }
 
@@ -859,7 +876,7 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
         // 4. Ready check phase: teams are set, nothing to auto-assign
         if (captainFightStatus == CAPTAIN_STATUS_READY_CHECK)
         {
-            CPrintToChat(client, "%s %T", PREFIX, "Captain Team Locked", client);
+            PrintCaptainTeamLocked(client);
             return Plugin_Stop;
         }
 
@@ -959,7 +976,7 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
                 return Plugin_Continue;
             }
 
-            CPrintToChat(client, "%s %T", PREFIX, "Captain Team Locked", client);
+            PrintCaptainTeamLocked(client);
             return Plugin_Stop;
         }
 
@@ -969,7 +986,7 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
             && !isCaptain
             && (requestedTeam == CS_TEAM_T || requestedTeam == CS_TEAM_CT))
         {
-            CPrintToChat(client, "%s %T", PREFIX, "Captain Team Locked", client);
+            PrintCaptainTeamLocked(client);
             return Plugin_Stop;
         }
 
@@ -989,10 +1006,15 @@ public Action Command_JoinTeam(int client, const char[] command, int args)
                 return Plugin_Stop;
             }
 
-            CPrintToChat(client, "%s %T", PREFIX,
-                (captainFightStatus == CAPTAIN_STATUS_KNIFE_ROUND
-                    || captainFightStatus == CAPTAIN_STATUS_KNIFE_VOTE)
-                    ? "Cannot change team" : "Captain Team Locked", client);
+            if (captainFightStatus == CAPTAIN_STATUS_KNIFE_ROUND
+                || captainFightStatus == CAPTAIN_STATUS_KNIFE_VOTE)
+            {
+                CPrintToChat(client, "%s %T", PREFIX, "Cannot change team", client);
+            }
+            else
+            {
+                PrintCaptainTeamLocked(client);
+            }
             return Plugin_Stop;
         }
     }
@@ -1128,11 +1150,14 @@ public Action Command_SpectateGuard(int client, const char[] command, int args)
     if (capStatus >= CAPTAIN_STATUS_DRAFTING && capStatus <= CAPTAIN_STATUS_KNIFE_VOTE
         && GetClientTeam(client) > CS_TEAM_SPECTATOR)
     {
-        char translation[32];
-        strcopy(translation, sizeof(translation),
-            (capStatus == CAPTAIN_STATUS_KNIFE_ROUND || capStatus == CAPTAIN_STATUS_KNIFE_VOTE)
-                ? "Cannot change team" : "Captain Team Locked");
-        CPrintToChat(client, "%s %T", PREFIX, translation, client);
+        if (capStatus == CAPTAIN_STATUS_KNIFE_ROUND || capStatus == CAPTAIN_STATUS_KNIFE_VOTE)
+        {
+            CPrintToChat(client, "%s %T", PREFIX, "Cannot change team", client);
+        }
+        else
+        {
+            PrintCaptainTeamLocked(client);
+        }
         return Plugin_Stop;
     }
 
@@ -1470,13 +1495,11 @@ public Action Timer_ResolveDuelDeath(Handle timer, DataPack dp)
     int client = dp.ReadCell();
     int attacker = dp.ReadCell();
 
-    /* If state reset, match started, or captain abandoned, cancel duel resolution */
     if (!g_bCaptainsModeActive || g_bCaptainsChosen || !g_b1v1FightLive || g_iWinner != 0)
     {
         return Plugin_Stop;
     }
 
-    /* If victim disconnected or is no longer a valid in-game fighter, abandon took over */
     if (client <= 0 || !IsClientInGame(client) || GetClientTeam(client) <= 1 || (client != g_iCaptainT && client != g_iCaptainCT))
     {
         return Plugin_Stop;
@@ -1873,7 +1896,14 @@ void Captains_CancelDraftForCaptainDeparture(int client)
     g_bCaptainDraftAbandonPending = true;
     Captains_ResetState();
     Captains_SetCoreReadySystem(false);
-    CPrintToChatAll("%s %t", PREFIX, "Captain Draft Restart");
+    if (TranslationPhraseExists("Captain Draft Restart"))
+    {
+        CPrintToChatAll("%s %t", PREFIX, "Captain Draft Restart");
+    }
+    else
+    {
+        CPrintToChatAll("%s {white}A captain has left the draft - returning to warmup to select new captains!", PREFIX);
+    }
     RequestFrame(Frame_ReturnToWarmupAfterDraftAbandon);
 }
 
@@ -2430,7 +2460,14 @@ void StartCaptainWinnerSideChoice()
     Captains_EndReadyPhase();
 
     SetCaptainStatus(CAPTAIN_STATUS_KNIFE_VOTE);
-    CPrintToChatAll("%s %t", PREFIX, "Captain 1v1 Choose Side");
+    if (TranslationPhraseExists("Captain 1v1 Choose Side"))
+    {
+        CPrintToChatAll("%s %t", PREFIX, "Captain 1v1 Choose Side");
+    }
+    else
+    {
+        CPrintToChatAll("%s {white}The 1v1 duel winner is choosing the starting side...", PREFIX);
+    }
     CreateTimer(1.0, Timer_ShowCaptainWinnerSideChoice, GetClientUserId(g_iWinner), TIMER_FLAG_NO_MAPCHANGE);
 }
 
@@ -2648,14 +2685,10 @@ void Captains_OpenClassMenuIfDead(int client)
     if (GetClientTeam(client) <= 1) return;
     if (IsPlayerAlive(client)) return;
 
-    /* Reset the class state so the engine accepts a new selection */
-
     if (HasEntProp(client, Prop_Send, "m_iClass"))
         SetEntProp(client, Prop_Send, "m_iClass", 0);
     if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
         SetEntProp(client, Prop_Send, "m_iJoiningState", CAPTAIN_JOINSTATE_PICKING_CLASS);
-
-    /* Class */
 
     KeyValues kv = new KeyValues("data");
     if (GetClientTeam(client) == 2)
@@ -2673,19 +2706,13 @@ void Captains_ReleaseUnpickedCaptain(int client)
     if (IsPlayerAlive(client)) return;
     if (GetClientTeam(client) <= 1) return;
 
-    /* Close the class */
-
     KeyValues kv = new KeyValues("data");
     ShowVGUIPanel(client, "class_ter", kv, false);
     ShowVGUIPanel(client, "class_ct",  kv, false);
     ShowVGUIPanel(client, "team",      kv, false);
     delete kv;
 
-    /* Back to spectators */
-
     ChangeClientTeam(client, 1);
-
-    /* Free the captain slot ... */
 
     if (g_iCaptainT == client)  g_iCaptainT = 0;
     if (g_iCaptainCT == client) g_iCaptainCT = 0;
