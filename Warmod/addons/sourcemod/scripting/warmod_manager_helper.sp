@@ -10,7 +10,7 @@
 
 native bool Warmod_IsCaptain(int client);
 
-#define PLUGIN_VERSION "1.6.4"
+#define PLUGIN_VERSION "1.6.6"
 
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
@@ -395,6 +395,13 @@ public Action Timer_DraftClassSelectionTimeout(Handle timer, any userid)
 		SetChosenClassAndFinalize(client, classId);
 		g_bWaitingForClass[client] = false;
 
+		int capStatus = (g_cvCapStatus != null) ? g_cvCapStatus.IntValue : 0;
+		if (!g_bLive && !g_bMatchLive && capStatus == 0)
+		{
+			CreateTimer(0.1, Timer_RespawnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+			return Plugin_Stop;
+		}
+
 		if (g_bMatchLive && g_flRoundStartTime > 0.0)
 		{
 			int aliveInTeam = GetRealTeamAliveCount(team);
@@ -408,6 +415,14 @@ public Action Timer_DraftClassSelectionTimeout(Handle timer, any userid)
 				CS_TerminateRound(1.0, CSRoundEnd_Draw);
 				return Plugin_Stop;
 			}
+		}
+		else if (g_bMatchLive && g_flRoundStartTime == 0.0)
+		{
+			g_iPendingClass[client] = 0;
+			g_bPlayerSpawnedThisRound[client] = true;
+			CS_RespawnPlayer(client);
+			CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+			return Plugin_Stop;
 		}
 	}
 	return Plugin_Stop;
@@ -672,19 +687,42 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 
 	if (new_team > 1 && !g_bAutoAssignPending[client])
 	{
-		if (!g_bLive && !g_bMatchLive)
+		g_bWaitingForClass[client] = true;
+		g_bClassMenuOpen[client] = false;
+		if (HasEntProp(client, Prop_Send, "m_iClass"))
 		{
-			DisplayClassMenuSafe(client, new_team);
+			SetEntProp(client, Prop_Send, "m_iClass", 0);
 		}
-		else if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
-		{
-			if (HelperDebugEnabled())
-			{
-				PrintToServer("[WMHelper DBG] player_team: pushing native class screen for %N team=%d", client, new_team);
-			}
-			DisplayClassMenuSafe(client, new_team);
-		}
+
+		RequestFrame(Frame_OpenClassMenuAfterTeamChange, GetClientUserId(client));
 	}
+}
+
+public void Frame_OpenClassMenuAfterTeamChange(any userid)
+{
+	int client = GetClientOfUserId(userid);
+	if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client))
+	{
+		return;
+	}
+
+	int team = GetClientTeam(client);
+	if (team != CS_TEAM_T && team != CS_TEAM_CT)
+	{
+		return;
+	}
+
+	if ((g_bLive || g_bMatchLive) && IsPlayerAlive(client))
+	{
+		return;
+	}
+
+	if (IsPlayerAlive(client))
+	{
+		ForcePlayerSuicide(client);
+	}
+
+	DisplayClassMenuSafe(client, team);
 }
 
 public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
@@ -732,12 +770,6 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 	int team = GetClientTeam(client);
 	if (team <= 1)
 	{
-		KeyValues kvSpec = new KeyValues("data");
-		ShowVGUIPanel(client, "specgui", kvSpec, true);
-		ShowVGUIPanel(client, "class_ter", kvSpec, false);
-		ShowVGUIPanel(client, "class_ct", kvSpec, false);
-		ShowVGUIPanel(client, "team", kvSpec, false);
-		delete kvSpec;
 		return;
 	}
 
@@ -763,11 +795,8 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 		ShowVGUIPanel(client, "specgui", kvClose, false);
 		ShowVGUIPanel(client, "specmenu", kvClose, false);
 		ShowVGUIPanel(client, "overview", kvClose, false);
-		ClientCommand(client, "spec_mode 0; cancelselect");
+		ClientCommand(client, "spec_mode 0");
 	}
-	ShowVGUIPanel(client, "class_ter", kvClose, false);
-	ShowVGUIPanel(client, "class_ct", kvClose, false);
-	ShowVGUIPanel(client, "team", kvClose, false);
 	delete kvClose;
 
 	if (g_bLive || g_bMatchLive)
@@ -981,11 +1010,8 @@ void SetChosenClassAndFinalize(int client, int classId)
 		ShowVGUIPanel(client, "specgui", kvClose, false);
 		ShowVGUIPanel(client, "specmenu", kvClose, false);
 		ShowVGUIPanel(client, "overview", kvClose, false);
-		ClientCommand(client, "spec_mode 0; cancelselect");
+		ClientCommand(client, "spec_mode 0");
 	}
-	ShowVGUIPanel(client, "class_ter", kvClose, false);
-	ShowVGUIPanel(client, "class_ct", kvClose, false);
-	ShowVGUIPanel(client, "team", kvClose, false);
 	delete kvClose;
 }
 
@@ -1103,13 +1129,15 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 		return Plugin_Continue;
 	}
 
-	char arg[16];
-	if (argc > 0)
+	if (argc == 0)
 	{
-		GetCmdArg(1, arg, sizeof(arg));
+		return Plugin_Continue;
 	}
 
-	if (StrEqual(arg, "auto", false) || StrEqual(arg, "0") || StrEqual(arg, "5") || argc == 0)
+	char arg[16];
+	GetCmdArg(1, arg, sizeof(arg));
+
+	if (StrEqual(arg, "auto", false) || StrEqual(arg, "0") || StrEqual(arg, "5"))
 	{
 		if (teamLocked && current_team > 1)
 		{
@@ -1119,6 +1147,35 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 
 		if (current_team > 1)
 		{
+			if (!IsPlayerAlive(client) && !teamLocked && capStatus == 0)
+			{
+				int classId = 1;
+				if (HasEntProp(client, Prop_Send, "m_iClass"))
+				{
+					int curClass = GetEntProp(client, Prop_Send, "m_iClass");
+					if (curClass >= 1 && curClass <= 4)
+					{
+						classId = curClass;
+					}
+				}
+				SetChosenClassAndFinalize(client, classId);
+				g_bWaitingForClass[client] = false;
+				g_bAutoAssignPending[client] = false;
+
+				if (!g_bLive && !g_bMatchLive)
+				{
+					CreateTimer(0.1, Timer_RespawnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+					return Plugin_Handled;
+				}
+				else if (g_flRoundStartTime == 0.0)
+				{
+					g_iPendingClass[client] = 0;
+					g_bPlayerSpawnedThisRound[client] = true;
+					CS_RespawnPlayer(client);
+					CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+					return Plugin_Handled;
+				}
+			}
 			return Plugin_Stop;
 		}
 
@@ -1196,7 +1253,8 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 		if (maxPerTeam > 0 && GetRealTeamCount(target_team) >= maxPerTeam)
 		{
 			WM_CPrintToChat(client, "%t", "Helper_TeamFull");
-			return Plugin_Stop;
+			RouteClientToSpectator(client);
+			return Plugin_Handled;
 		}
 
 		return Plugin_Continue;
@@ -1219,6 +1277,36 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 
 	if (target_team == current_team)
 	{
+		if (!IsPlayerAlive(client) && !teamLocked && capStatus == 0)
+		{
+			int classId = 1;
+			if (HasEntProp(client, Prop_Send, "m_iClass"))
+			{
+				int curClass = GetEntProp(client, Prop_Send, "m_iClass");
+				if (curClass >= 1 && curClass <= 4)
+				{
+					classId = curClass;
+				}
+			}
+			SetChosenClassAndFinalize(client, classId);
+			g_bWaitingForClass[client] = false;
+			g_bAutoAssignPending[client] = false;
+
+			if (!g_bLive && !g_bMatchLive)
+			{
+				CreateTimer(0.1, Timer_RespawnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+				return Plugin_Handled;
+			}
+			else if (g_flRoundStartTime == 0.0)
+			{
+				g_iPendingClass[client] = 0;
+				g_bPlayerSpawnedThisRound[client] = true;
+				CS_RespawnPlayer(client);
+				CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+				return Plugin_Handled;
+			}
+		}
+
 		DisplayClassMenuSafe(client);
 		return Plugin_Stop;
 	}
@@ -1236,10 +1324,6 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 		if (HasEntProp(client, Prop_Send, "m_iClass"))
 		{
 			SetEntProp(client, Prop_Send, "m_iClass", 0);
-		}
-		if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
-		{
-			SetEntProp(client, Prop_Send, "m_iJoiningState", JOINSTATE_PICKING_CLASS);
 		}
 	}
 
@@ -1280,7 +1364,18 @@ void PrintTeamLockedMessage(int client, int capStatus)
 
 	if (capStatus == 4)
 	{
-		CPrintToChat(client, "%s %T", PREFIX, "Captain Team Locked", client);
+		if (TranslationPhraseExists("Captain Team Locked"))
+		{
+			CPrintToChat(client, "%s %T", PREFIX, "Captain Team Locked", client);
+		}
+		else if (TranslationPhraseExists("Cannot change team"))
+		{
+			CPrintToChat(client, "%s %T", PREFIX, "Cannot change team", client);
+		}
+		else
+		{
+			CPrintToChat(client, "%s {white}Team change is locked during the Captains phase!", PREFIX);
+		}
 		return;
 	}
 
@@ -1336,7 +1431,6 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 			int enemyTeam = (team == CS_TEAM_T) ? CS_TEAM_CT : CS_TEAM_T;
 			int aliveInEnemy = GetRealTeamAliveCount(enemyTeam);
 
-			/* In 1v1 (or if this team has 0 alive players while enemy is waiting alone): */
 			if (aliveInTeam == 0 && (totalInTeam <= 1 || aliveInEnemy <= 1))
 			{
 				g_iPendingClass[client] = classId;
@@ -1344,14 +1438,12 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 				return Plugin_Handled;
 			}
 
-			/* Mid-round with living teammates: hold spawn until next round start, spectate teammates */
 			g_iPendingClass[client] = classId;
 			RequestFrame(Frame_SpectateTeammates, GetClientUserId(client));
 			return Plugin_Handled;
 		}
 		else
 		{
-			/* Round start / freezetime: spawn player immediately into the new round */
 			g_iPendingClass[client] = 0;
 			g_bPlayerSpawnedThisRound[client] = true;
 			CS_RespawnPlayer(client);
@@ -1432,17 +1524,11 @@ public Action Timer_RespawnClassChosen(Handle timer, int userid)
 	}
 
 	KeyValues kvClose = new KeyValues("data");
-	if (IsPlayerAlive(client))
-	{
-		ShowVGUIPanel(client, "specgui", kvClose, false);
-		ShowVGUIPanel(client, "specmenu", kvClose, false);
-		ShowVGUIPanel(client, "overview", kvClose, false);
-		ClientCommand(client, "spec_mode 0; cancelselect");
-	}
-	ShowVGUIPanel(client, "class_ter", kvClose, false);
-	ShowVGUIPanel(client, "class_ct", kvClose, false);
-	ShowVGUIPanel(client, "team", kvClose, false);
+	ShowVGUIPanel(client, "specgui", kvClose, false);
+	ShowVGUIPanel(client, "specmenu", kvClose, false);
+	ShowVGUIPanel(client, "overview", kvClose, false);
 	delete kvClose;
+	ClientCommand(client, "spec_mode 0");
 	CS_RespawnPlayer(client);
 	CreateTimer(0.1, Timer_EnsureDefaultWeapons, userid, TIMER_FLAG_NO_MAPCHANGE);
 
@@ -1467,7 +1553,7 @@ void DisplayClassMenuSafe(int client, int forceTeam = 0)
 		return;
 	}
 
-	if (IsPlayerAlive(client) || g_bClassMenuOpen[client])
+	if (IsPlayerAlive(client))
 	{
 		return;
 	}
@@ -1493,10 +1579,6 @@ void DisplayClassMenuSafe(int client, int forceTeam = 0)
 	{
 		SetEntProp(client, Prop_Send, "m_iJoiningState", JOINSTATE_PICKING_CLASS);
 	}
-
-	KeyValues kvClose = new KeyValues("data");
-	ShowVGUIPanel(client, "team", kvClose, false);
-	delete kvClose;
 
 	KeyValues kv = new KeyValues("data");
 	if (team == CS_TEAM_T)
