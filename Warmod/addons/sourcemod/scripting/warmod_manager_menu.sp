@@ -7,7 +7,7 @@
 
 #pragma newdecls required
 
-#define PLUGIN_VERSION  "1.4.2"
+#define PLUGIN_VERSION  "1.4.3"
 #define MODE_WARMOD     0
 #define MODE_MIX        1
 #define DISC_1V1        0
