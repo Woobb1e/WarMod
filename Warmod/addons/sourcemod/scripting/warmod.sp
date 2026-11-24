@@ -217,6 +217,7 @@ public APLRes:AskPluginLoad2(Handle:myself, bool:late, String:error[], err_max)
 	CreateNative("Warmod_IsMatchLive", Native_IsMatchLive);
 	CreateNative("Warmod_IsHalfTime", Native_IsHalfTime);
 	CreateNative("Warmod_ShowInfo", Native_ShowInfo);
+	CreateNative("Warmod_SetPlayerSpawnedThisRound", Native_SetPlayerSpawnedThisRound);
 	return APLRes_Success;
 }
 
@@ -583,13 +584,6 @@ public OnClientPutInServer(client)
 	g_hSpawnProtectionTimer[client] = INVALID_HANDLE;
 	SDKHook(client, SDKHook_OnTakeDamage, Hook_OnTakeDamage);
 
-	if (!IsFakeClient(client))
-	{
-		new userid = GetClientUserId(client);
-		CreateTimer(1.0, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
-		CreateTimer(2.5, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
-		CreateTimer(5.0, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
-	}
 }
 
 /* OnClientDisconnect */
@@ -2086,12 +2080,11 @@ public Event_Player_Spawn(Handle:event, const String:name[], bool:dontBroadcast)
 	{
 		RemoveSpawnProtection(client);
 
-		/* If match is live and this spawn is occurring mid-round (after freezetime ended): */
 		if (g_live && g_match && !g_t_knife && !round_end && g_bRoundFreezeEnded && !g_bSpawnedThisRound[client] && !IsCaptainPhaseRunning())
 		{
 			ForcePlayerSuicide(client);
 			ScheduleCloseSpectatorPanels(client);
-			WM_CPrintToChat(client, "[WM] You joined mid-round. You will spawn at the start of the next round.");
+			WM_CPrintToChat(client, "{white}You joined mid-round. You will spawn at the start of the next round.");
 			return;
 		}
 
@@ -2208,11 +2201,7 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 			}
 		}
 
-		if (bSelectingClass)
-		{
-			/* Player is selecting class from menu, do not auto-respawn */
-		}
-		else if (GetConVarBool(g_h_warmup_respawn) && dead > 0 && IsClientInGame(dead) && GetClientTeam(dead) > 1)
+		if (!bSelectingClass && GetConVarBool(g_h_warmup_respawn) && dead > 0 && IsClientInGame(dead) && GetClientTeam(dead) > 1)
 		{
 			CreateTimer(0.5, Timer_WarmupRespawn, GetEventInt(event, "userid"));
 		}
@@ -2429,10 +2418,6 @@ public Event_Player_Team(Handle:event, const String:name[], bool:dontBroadcast)
 			{
 				SetEntProp(client, Prop_Send, "m_iClass", 0);
 			}
-			if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
-			{
-				SetEntProp(client, Prop_Send, "m_iJoiningState", 1);
-			}
 		}
 		else if (old_team != new_team)
 		{
@@ -2470,18 +2455,20 @@ public Action:Listener_JoinClass(client, const String:command[], args)
 			return Plugin_Handled;
 		}
 
+		new classId = 1;
 		if (args > 0)
 		{
 			decl String:classArg[8];
 			GetCmdArg(1, classArg, sizeof(classArg));
-			new classId = StringToInt(classArg);
-			if (classId >= 1 && classId <= 4)
-			{
-				if (HasEntProp(client, Prop_Send, "m_iClass"))
-				{
-					SetEntProp(client, Prop_Send, "m_iClass", classId);
-				}
-			}
+			classId = StringToInt(classArg);
+		}
+		if (classId < 1 || classId > 4)
+		{
+			classId = 1;
+		}
+		if (HasEntProp(client, Prop_Send, "m_iClass"))
+		{
+			SetEntProp(client, Prop_Send, "m_iClass", classId);
 		}
 
 		g_iJoinClassRetry[client] = 0;
@@ -2489,6 +2476,11 @@ public Action:Listener_JoinClass(client, const String:command[], args)
 	}
 
 	return Plugin_Continue;
+}
+
+public Action:Timer_WarmupClassFallback(Handle:timer, any:userid)
+{
+	return Plugin_Stop;
 }
 
 public void Frame_JoinClassRespawn(any userid)
@@ -2518,15 +2510,18 @@ public void Frame_JoinClassRespawn(any userid)
 	{
 		SetEntProp(client, Prop_Send, "m_iJoiningState", 0);
 	}
-	if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
+	if (HasEntProp(client, Prop_Send, "m_iClass"))
 	{
-		SetEntProp(client, Prop_Send, "m_iClass", 1);
+		new classVal = GetEntProp(client, Prop_Send, "m_iClass");
+		if (classVal <= 0 || classVal > 4)
+		{
+			SetEntProp(client, Prop_Send, "m_iClass", 1);
+		}
 	}
 
 	new Handle:kvClose = CreateKeyValues("data");
 	ShowVGUIPanel(client, "class_ter", kvClose, false);
 	ShowVGUIPanel(client, "class_ct", kvClose, false);
-	ShowVGUIPanel(client, "team", kvClose, false);
 	CloseHandle(kvClose);
 
 	if (HasEntProp(client, Prop_Send, "m_hObserverTarget"))
@@ -4066,35 +4061,6 @@ public Action:ChooseTeam(client, args)
 		return Plugin_Continue;
 	}
 
-	if (!g_match)
-	{
-		if (client > 0 && client <= MaxClients && IsClientInGame(client) && !g_live && !g_t_knife && GetConVarBool(g_h_warmup_respawn))
-		{
-			if (args > 0)
-			{
-				decl String:teamArg[16];
-				GetCmdArg(1, teamArg, sizeof(teamArg));
-				new target = StringToInt(teamArg);
-				if (StrEqual(teamArg, "t", false) || StrEqual(teamArg, "terrorist", false) || StrEqual(teamArg, "2")) target = 2;
-				else if (StrEqual(teamArg, "ct", false) || StrEqual(teamArg, "counter-terrorist", false) || StrEqual(teamArg, "3")) target = 3;
-				if (target > 1 && target != GetClientTeam(client))
-				{
-					g_bAwaitingWarmupClass[client] = true;
-					if (HasEntProp(client, Prop_Send, "m_iClass"))
-					{
-						SetEntProp(client, Prop_Send, "m_iClass", 0);
-					}
-					if (HasEntProp(client, Prop_Send, "m_iJoiningState"))
-					{
-						SetEntProp(client, Prop_Send, "m_iJoiningState", 1);
-					}
-				}
-			}
-		}
-		return Plugin_Continue;
-	}
-
-
 	new max_players = GetConVarInt(g_h_max_players);
 	if (g_match && max_players != 0 && GetClientTeam(client) <= 1 && CS_GetPlayingCount() >= max_players)
 	{
@@ -4804,7 +4770,7 @@ public Action:ChangeT(client, args)
 	if (GetCmdArgs() > 0)
 	{
 		GetCmdArgString(name, sizeof(name));
-		StripQuotes(name);          /* "tag" -> tag, keeps quoted names working */
+		StripQuotes(name);
 		Format(g_t_name, sizeof(g_t_name), "%s", name);
 		SetConVarStringHidden(g_h_t, name);
 		if (client != 0)
@@ -5595,28 +5561,19 @@ stock CloseSpectatorPanels(client)
 	if (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client))
 	{
 		new team = GetClientTeam(client);
-		new Handle:kv = CreateKeyValues("data");
-
-		if (team == 1)
+		if (team <= 1 || !IsPlayerAlive(client))
 		{
-			/* For spectators, ALWAYS ensure specgui is active so spectator black bars & player info show */
-			ShowVGUIPanel(client, "specgui", kv, true);
-			ShowVGUIPanel(client, "class_ter", kv, false);
-			ShowVGUIPanel(client, "class_ct", kv, false);
-			ShowVGUIPanel(client, "team", kv, false);
-			CloseHandle(kv);
 			return;
 		}
+
+		new Handle:kv = CreateKeyValues("data");
 
 		ShowVGUIPanel(client, "specgui", kv, false);
 		ShowVGUIPanel(client, "specmenu", kv, false);
 		ShowVGUIPanel(client, "overview", kv, false);
-		ShowVGUIPanel(client, "class_ter", kv, false);
-		ShowVGUIPanel(client, "class_ct", kv, false);
-		ShowVGUIPanel(client, "team", kv, false);
 		CloseHandle(kv);
 
-		ClientCommand(client, "spec_mode 0; cancelselect");
+		ClientCommand(client, "spec_mode 0");
 
 		if (IsPlayerAlive(client))
 		{
@@ -5634,11 +5591,6 @@ stock CloseSpectatorPanels(client)
 
 public Action:Timer_DelayedClosePanels(Handle:timer, any:userid)
 {
-	new client = GetClientOfUserId(userid);
-	if (client > 0 && IsClientInGame(client))
-	{
-		CloseSpectatorPanels(client);
-	}
 	return Plugin_Stop;
 }
 
@@ -5647,10 +5599,6 @@ stock ScheduleCloseSpectatorPanels(client)
 	if (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client))
 	{
 		CloseSpectatorPanels(client);
-		new userid = GetClientUserId(client);
-		CreateTimer(0.1, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
-		CreateTimer(0.3, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
-		CreateTimer(0.7, Timer_DelayedClosePanels, userid, TIMER_FLAG_NO_MAPCHANGE);
 	}
 }
 
@@ -5662,25 +5610,21 @@ public Action:Hook_VGUIMenuWarmup(UserMsg:msg_id, Handle:bf, const players[], pl
 
 	if (StrEqual(menuName, "specgui", false) || StrEqual(menuName, "specmenu", false) || StrEqual(menuName, "overview", false))
 	{
-		/* If the message is hiding the panel (bShow == false), ALWAYS allow it to reach the client! */
 		if (!bShow)
 		{
 			return Plugin_Continue;
 		}
 
-		/* If the engine is attempting to SHOW the panel (bShow == true): */
 		if (playersNum > 0)
 		{
 			new client = players[0];
 			if (client > 0 && client <= MaxClients && IsClientInGame(client))
 			{
-				/* Real spectators (team 1) or dead players in match should ALWAYS see specgui! */
 				if (GetClientTeam(client) == 1)
 				{
 					return Plugin_Continue;
 				}
 
-				/* Block it if the player receiving the message is alive */
 				if (IsPlayerAlive(client))
 				{
 					return Plugin_Handled;
@@ -5688,7 +5632,6 @@ public Action:Hook_VGUIMenuWarmup(UserMsg:msg_id, Handle:bf, const players[], pl
 			}
 		}
 
-		/* Block it during warmup / non-live matches for alive players */
 		if (!g_live && !g_match)
 		{
 			return Plugin_Handled;
@@ -6736,6 +6679,19 @@ public Native_IsMatchLive(Handle:plugin, numParams)
 public Native_IsHalfTime(Handle:plugin, numParams)
 {
     return (g_match && !g_live && !g_first_half) ? 1 : 0;
+}
+
+/* Native_SetPlayerSpawnedThisRound */
+
+public Native_SetPlayerSpawnedThisRound(Handle:plugin, numParams)
+{
+    new client = GetNativeCell(1);
+    if (client > 0 && client <= MaxClients)
+    {
+        g_bSpawnedThisRound[client] = bool:GetNativeCell(2);
+        return 1;
+    }
+    return 0;
 }
 
 /* Native_CancelHalfAutoLive */
