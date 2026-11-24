@@ -53,7 +53,7 @@
 // 4 = drafting, 5 = ready check, 6 = knife round, 7 = knife vote.
 // 8 = halftime ready.
 
-#define WM_VERSION "2.1.0"
+#define WM_VERSION "2.1.1"
 #define WM_DESCRIPTION "An automative service for CS:S V34 competitive matches, developed Woobbie & @kam.moh"
 
 
@@ -91,6 +91,8 @@ native bool Warmod_IsHalfTime();
 native int Warmod_GetLoserTeam();
 native int Warmod_GetCaptainStatus();
 native bool Warmod_ShowInfo(int client);
+native bool Warmod_IsMatchLive();
+native void Warmod_SetPlayerSpawnedThisRound(int client, bool spawned);
 
 
 /*********************************************************
