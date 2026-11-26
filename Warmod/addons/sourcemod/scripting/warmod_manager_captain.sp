@@ -78,6 +78,7 @@ bool g_bHalfReadyActive = false;
 Handle g_hReadyTimer = null;
 Handle g_hHalfStart = null;
 Handle g_hActivationTimer = null;
+Handle g_hKnifeVoteTimer = null;
 
 Handle g_hFight1 = null;
 Handle g_hFight2 = null;
@@ -118,9 +119,14 @@ public int Native_IsCaptain(Handle plugin, int numParams)
     return client > 0 && (client == g_iCaptainT || client == g_iCaptainCT);
 }
 
-public int Native_GetCaptainStatus(Handle plugin, int numParams)
+int GetCaptainStatus()
 {
     return (g_cvCaptainStatus != null) ? g_cvCaptainStatus.IntValue : CAPTAIN_STATUS_IDLE;
+}
+
+public int Native_GetCaptainStatus(Handle plugin, int numParams)
+{
+    return GetCaptainStatus();
 }
 
 void SetCaptainStatus(int newStatus)
@@ -316,6 +322,7 @@ public void OnMapStart()
 {
     g_hReadyTimer = null;
     g_hActivationTimer = null;
+    g_hKnifeVoteTimer = null;
     g_hHalfStart = null;
     g_hFight1 = null;
     g_hFight2 = null;
@@ -381,6 +388,7 @@ void Captains_ResetState()
 
     KillFightChain();
     if (g_hHalfStart != null) { delete g_hHalfStart; g_hHalfStart = null; }
+    if (g_hKnifeVoteTimer != null) { delete g_hKnifeVoteTimer; g_hKnifeVoteTimer = null; }
 }
 
 /* Captains_HandleCaptainAbandon */
@@ -1786,7 +1794,6 @@ public Action Command_AdminCancelMatch(int client, const char[] command, int arg
     if (g_cvCaptainsMod.BoolValue)
     {
         Captains_SetCoreReadySystem(false);
-        Captains_ScheduleActivationCheck();
     }
     return Plugin_Continue;
 }
@@ -1838,7 +1845,6 @@ public void Warmod_OnMatchCancelled()
     if (g_cvCaptainsMod.BoolValue)
     {
         Captains_SetCoreReadySystem(false);
-        Captains_ScheduleActivationCheck();
     }
 }
 
@@ -2501,13 +2507,20 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
         if (winner == 2 || winner == 3)
         {
             g_bKnifeRoundInProgress = false;
-            CreateTimer(2.0, Timer_DelayKnifeVote, winner);
+            if (g_hKnifeVoteTimer != null) { delete g_hKnifeVoteTimer; g_hKnifeVoteTimer = null; }
+            g_hKnifeVoteTimer = CreateTimer(2.0, Timer_DelayKnifeVote, winner);
         }
     }
 }
 
 public Action Timer_DelayKnifeVote(Handle timer, any winner)
 {
+    g_hKnifeVoteTimer = null;
+    if (!g_bCaptainsChosen || g_bCaptainsPlayed)
+    {
+        return Plugin_Stop;
+    }
+
     int captain = 0;
     
     if (winner == 2 && g_iCaptainT != 0 && IsClientInGame(g_iCaptainT)) captain = g_iCaptainT;
@@ -2553,6 +2566,11 @@ public int Handler_KnifeVote(Menu menu, MenuAction action, int param1, int param
 {
     if (action == MenuAction_Select)
     {
+        if (!g_bCaptainsChosen || g_bCaptainsPlayed || GetCaptainStatus() != CAPTAIN_STATUS_KNIFE_VOTE)
+        {
+            return 0;
+        }
+
         char info[16];
         menu.GetItem(param2, info, sizeof(info));
         
@@ -2578,20 +2596,27 @@ public int Handler_KnifeVote(Menu menu, MenuAction action, int param1, int param
             CPrintToChatAll("%s %t", PREFIX, "Knife Vote Stay Chosen");
         }
 
+        if (g_hKnifeVoteTimer != null) { delete g_hKnifeVoteTimer; g_hKnifeVoteTimer = null; }
         DataPack dp;
-        CreateDataTimer(1.0, Timer_DelayedApplySideChoice, dp, TIMER_FLAG_NO_MAPCHANGE);
+        g_hKnifeVoteTimer = CreateDataTimer(1.0, Timer_DelayedApplySideChoice, dp, TIMER_FLAG_NO_MAPCHANGE);
         dp.WriteCell(shouldSwap);
     }
     else if (action == MenuAction_Cancel)
     {
+        if (!g_bCaptainsChosen || g_bCaptainsPlayed || GetCaptainStatus() != CAPTAIN_STATUS_KNIFE_VOTE)
+        {
+            return 0;
+        }
+
+        if (g_hKnifeVoteTimer != null) { delete g_hKnifeVoteTimer; g_hKnifeVoteTimer = null; }
         if (param2 == MenuCancel_Interrupted)
         {
-            CreateTimer(0.5, Timer_ReopenVoteMenu, param1);
+            g_hKnifeVoteTimer = CreateTimer(0.5, Timer_ReopenVoteMenu, param1);
         }
         else
         {
             CPrintToChatAll("%s %t", PREFIX, "Knife Vote Stay Chosen");
-            CreateTimer(1.0, Timer_ForceLive);
+            g_hKnifeVoteTimer = CreateTimer(1.0, Timer_ForceLive);
         }
     }
     else if (action == MenuAction_End)
@@ -2603,8 +2628,14 @@ public int Handler_KnifeVote(Menu menu, MenuAction action, int param1, int param
 
 public Action Timer_DelayedApplySideChoice(Handle timer, DataPack dp)
 {
+    g_hKnifeVoteTimer = null;
     dp.Reset();
     bool shouldSwap = dp.ReadCell() != 0;
+
+    if (!g_bCaptainsChosen || g_bCaptainsPlayed || GetCaptainStatus() != CAPTAIN_STATUS_KNIFE_VOTE)
+    {
+        return Plugin_Stop;
+    }
 
     if (shouldSwap)
     {
@@ -2621,7 +2652,8 @@ public Action Timer_DelayedApplySideChoice(Handle timer, DataPack dp)
 
 public Action Timer_ReopenVoteMenu(Handle timer, any client)
 {
-    if (IsClientInGame(client))
+    g_hKnifeVoteTimer = null;
+    if (g_bCaptainsChosen && !g_bCaptainsPlayed && GetCaptainStatus() == CAPTAIN_STATUS_KNIFE_VOTE && IsClientInGame(client))
     {
         ShowVoteMenu(client);
     }
@@ -2630,6 +2662,12 @@ public Action Timer_ReopenVoteMenu(Handle timer, any client)
 
 public Action Timer_ForceLive(Handle timer)
 {
+    g_hKnifeVoteTimer = null;
+    if (!g_bCaptainsChosen || g_bCaptainsPlayed || GetCaptainStatus() != CAPTAIN_STATUS_KNIFE_VOTE)
+    {
+        return Plugin_Stop;
+    }
+
     ForceLiveMatch();
     return Plugin_Stop;
 }
