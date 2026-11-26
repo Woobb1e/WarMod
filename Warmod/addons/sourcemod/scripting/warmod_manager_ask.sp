@@ -18,11 +18,14 @@ public Plugin myinfo =
     name = "WarMod Manager - Ask System",
     author = "insta: @kam.mouh",
     description = "Allows a player to ask a spectator to replace them",
-    version = "1.8",
+    version = "1.9",
     url = "https://github.com/kam19m"
 };
 
 native bool Warmod_IsCaptain(int client);
+native bool Warmod_AFK_IsClientAFK(int client);
+native bool Warmod_AFK_ShouldBlockSlotRecover();
+native void Warmod_Helper_SuppressClassMenu(int client);
 
 public void __pl_warmod_manager_captain_SetNTVOptional()
 {
@@ -50,11 +53,33 @@ DisconnectedPlayer g_DiscPlayers[MAX_DISCONNECTED_ENTRIES];
 ConVar g_cvAllowAsk;
 ConVar g_cvAskCommand;
 ConVar g_cvReconnectTime;
+ConVar g_cvMaxPlayers = null;
 
 int g_iReplaceTarget[MAXPLAYERS + 1];      
 int g_iReplaceDiscIdx[MAXPLAYERS + 1];     
+bool g_bReplaceIsAFK[MAXPLAYERS + 1];
+bool g_bInReclaimPrompt[MAXPLAYERS + 1];
+bool g_bReclaimPromptPending[MAXPLAYERS + 1];
+bool g_bSuppressDisconnectRecord[MAXPLAYERS + 1];
+Handle g_hAskTimeoutTimer[MAXPLAYERS + 1];
 int g_iClientUserId[MAXPLAYERS + 1];
 bool g_bIsMatchLive = false;
+
+public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
+{
+    CreateNative("Warmod_Ask_OfferAFKReplace", Native_OfferAFKReplace);
+    CreateNative("Warmod_Ask_CancelAFK", Native_CancelAFK);
+    CreateNative("Warmod_Ask_HasOpenPrompt", Native_HasOpenPrompt);
+
+    MarkNativeAsOptional("Warmod_IsCaptain");
+    MarkNativeAsOptional("Warmod_AFK_IsClientAFK");
+    MarkNativeAsOptional("Warmod_AFK_ShouldBlockSlotRecover");
+    MarkNativeAsOptional("Warmod_Helper_SuppressClassMenu");
+    MarkNativeAsOptional("Warmod_SetPlayerSpawnedThisRound");
+
+    RegPluginLibrary("warmod_manager_ask");
+    return APLRes_Success;
+}
 
 public void OnPluginStart()
 {
@@ -64,13 +89,17 @@ public void OnPluginStart()
     g_cvAllowAsk = CreateConVar("wm_replace_allow_ask", "1", "Allows a player to ask a spectator to replace him");
     g_cvAskCommand = CreateConVar("wm_replace_ask_command", "ask", "Command to listen to. (ex. !ask, /ask, .ask)");
     g_cvReconnectTime = CreateConVar("wm_replace_reconnect_time", "90", "Max seconds a disconnected player has to reclaim his place");
+    g_cvMaxPlayers = FindConVar("wm_max_players");
 
     AddCommandListener(Command_Say, "say");
     AddCommandListener(Command_Say, "say_team");
+    HookEvent("player_team", Event_PlayerTeam, EventHookMode_Post);
 
     for (int i = 1; i <= MaxClients; i++)
     {
         g_iReplaceDiscIdx[i] = -1;
+        g_hAskTimeoutTimer[i] = null;
+        g_bReclaimPromptPending[i] = false;
         if (IsClientConnected(i))
         {
             g_iClientUserId[i] = GetClientUserId(i);
@@ -78,6 +107,264 @@ public void OnPluginStart()
     }
 
     ClearDisconnectedPlayers();
+}
+
+public void OnAllPluginsLoaded()
+{
+    if (g_cvMaxPlayers == null)
+    {
+        g_cvMaxPlayers = FindConVar("wm_max_players");
+    }
+}
+
+bool IsOneVsOneMatch()
+{
+    if (g_cvMaxPlayers == null)
+    {
+        g_cvMaxPlayers = FindConVar("wm_max_players");
+    }
+    if (g_cvMaxPlayers == null)
+    {
+        return false;
+    }
+    int maxPlayers = g_cvMaxPlayers.IntValue;
+    return (maxPlayers > 0 && maxPlayers <= 2);
+}
+
+int GetMaxTeamPlayers()
+{
+    if (g_cvMaxPlayers == null)
+    {
+        g_cvMaxPlayers = FindConVar("wm_max_players");
+    }
+    if (g_cvMaxPlayers == null)
+    {
+        return 0;
+    }
+    int maxPlayers = g_cvMaxPlayers.IntValue;
+    if (maxPlayers <= 0)
+    {
+        return 0;
+    }
+    int perTeam = maxPlayers / 2;
+    return (perTeam < 1) ? 1 : perTeam;
+}
+
+int CountTeamHumansExcluding(int team, int excludeClient = 0)
+{
+    int count = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i != excludeClient && IsClientInGame(i) && !IsFakeClient(i) && !IsClientSourceTV(i) && GetClientTeam(i) == team)
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
+bool IsReplacementHoldingSlot(int discIdx, int returningClient = 0)
+{
+    int replacer = GetClientOfUserId(g_DiscPlayers[discIdx].replacementUserId);
+    if (replacer <= 0 || replacer == returningClient || !IsClientInGame(replacer) || IsFakeClient(replacer))
+    {
+        return false;
+    }
+    return (GetClientTeam(replacer) == g_DiscPlayers[discIdx].team);
+}
+
+int FindActiveTakenSpotForClient(int client)
+{
+    if (!g_bIsMatchLive || IsOneVsOneMatch())
+    {
+        return -1;
+    }
+
+    if (client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
+    {
+        return -1;
+    }
+
+    char auth[64];
+    GetClientAuthId(client, AuthId_Steam2, auth, sizeof(auth));
+    if (auth[0] == '\0' || StrEqual(auth, "BOT"))
+    {
+        return -1;
+    }
+
+    int now = GetTime();
+    int maxTime = g_cvReconnectTime.IntValue;
+    int maxPerTeam = GetMaxTeamPlayers();
+
+    for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
+    {
+        if (!g_DiscPlayers[i].active || !StrEqual(g_DiscPlayers[i].auth, auth, false))
+        {
+            continue;
+        }
+
+        if ((now - g_DiscPlayers[i].disconnectTime) > maxTime)
+        {
+            continue;
+        }
+
+        if (!g_DiscPlayers[i].replaced || !IsReplacementHoldingSlot(i, client))
+        {
+            continue;
+        }
+
+        if (maxPerTeam > 0 && CountTeamHumansExcluding(g_DiscPlayers[i].team, client) < maxPerTeam)
+        {
+            continue;
+        }
+
+        return i;
+    }
+
+    return -1;
+}
+
+bool IsUserAssignedAsReplacementOnTeam(int userId, int team)
+{
+    for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
+    {
+        if (g_DiscPlayers[i].active && g_DiscPlayers[i].team == team && g_DiscPlayers[i].replaced && g_DiscPlayers[i].replacementUserId == userId)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
+{
+    if (!g_bIsMatchLive || IsOneVsOneMatch())
+    {
+        return;
+    }
+
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    if (client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client) || IsClientSourceTV(client))
+    {
+        return;
+    }
+
+    int oldTeam = event.GetInt("oldteam");
+    int newTeam = event.GetInt("team");
+    if (oldTeam == newTeam)
+    {
+        return;
+    }
+
+    char auth[64];
+    GetClientAuthId(client, AuthId_Steam2, auth, sizeof(auth));
+
+    int userId = GetClientUserId(client);
+    if (oldTeam > CS_TEAM_SPECTATOR && newTeam != oldTeam)
+    {
+        for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
+        {
+            if (g_DiscPlayers[i].active && g_DiscPlayers[i].replaced && g_DiscPlayers[i].replacementUserId == userId)
+            {
+                g_DiscPlayers[i].replaced = false;
+                g_DiscPlayers[i].replacementUserId = 0;
+                g_DiscPlayers[i].replacementAuth[0] = '\0';
+            }
+        }
+    }
+
+    if (newTeam == CS_TEAM_SPECTATOR)
+    {
+        if (auth[0] != '\0' && !StrEqual(auth, "BOT"))
+        {
+            int now = GetTime();
+            int maxTime = g_cvReconnectTime.IntValue;
+            int maxPerTeam = GetMaxTeamPlayers();
+
+            int discIdx = FindActiveTakenSpotForClient(client);
+            if (discIdx != -1)
+            {
+                if (!g_bInReclaimPrompt[client] && !g_bReclaimPromptPending[client])
+                {
+                    g_bReclaimPromptPending[client] = true;
+                    CreateTimer(0.35, Timer_PromptReconnectingPlayer, userId, TIMER_FLAG_NO_MAPCHANGE);
+                }
+                return;
+            }
+
+            for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
+            {
+                if (g_DiscPlayers[i].active && StrEqual(g_DiscPlayers[i].auth, auth, false) && (now - g_DiscPlayers[i].disconnectTime) > maxTime)
+                {
+                    bool wasTaken = g_DiscPlayers[i].replaced && IsReplacementHoldingSlot(i, client)
+                        && (maxPerTeam <= 0 || CountTeamHumansExcluding(g_DiscPlayers[i].team, client) >= maxPerTeam);
+                    g_DiscPlayers[i].active = false;
+                    if (wasTaken)
+                    {
+                        CreateTimer(0.35, Timer_InformReconnectExpired, userId, TIMER_FLAG_NO_MAPCHANGE);
+                    }
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    if (newTeam == CS_TEAM_T || newTeam == CS_TEAM_CT)
+    {
+        g_bReclaimPromptPending[client] = false;
+
+        if (auth[0] != '\0' && !StrEqual(auth, "BOT"))
+        {
+            ClearDisconnectedEntryByAuth(auth);
+        }
+
+        if (oldTeam <= CS_TEAM_SPECTATOR)
+        {
+            int maxPerTeam = GetMaxTeamPlayers();
+            if (maxPerTeam > 0 && (CountTeamHumansExcluding(newTeam, client) + 1) >= maxPerTeam)
+            {
+                if (!IsUserAssignedAsReplacementOnTeam(userId, newTeam))
+                {
+                    int now = GetTime();
+                    int maxTime = g_cvReconnectTime.IntValue;
+                    int bestIdx = -1;
+                    int bestTime = -1;
+
+                    for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
+                    {
+                        if (!g_DiscPlayers[i].active || g_DiscPlayers[i].replaced || g_DiscPlayers[i].team != newTeam)
+                        {
+                            continue;
+                        }
+                        if ((now - g_DiscPlayers[i].disconnectTime) > maxTime)
+                        {
+                            continue;
+                        }
+                        if (auth[0] != '\0' && StrEqual(g_DiscPlayers[i].auth, auth, false))
+                        {
+                            continue;
+                        }
+                        if (g_DiscPlayers[i].disconnectTime >= bestTime)
+                        {
+                            bestTime = g_DiscPlayers[i].disconnectTime;
+                            bestIdx = i;
+                        }
+                    }
+
+                    if (bestIdx != -1)
+                    {
+                        g_DiscPlayers[bestIdx].replaced = true;
+                        g_DiscPlayers[bestIdx].replacementUserId = userId;
+                        if (auth[0] != '\0')
+                        {
+                            strcopy(g_DiscPlayers[bestIdx].replacementAuth, sizeof(g_DiscPlayers[].replacementAuth), auth);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public void OnLiveOn3() 
@@ -121,27 +408,37 @@ void ClearDisconnectedPlayers()
         g_DiscPlayers[i].name[0] = '\0';
         g_DiscPlayers[i].replacementAuth[0] = '\0';
     }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        g_bInReclaimPrompt[i] = false;
+        g_bReclaimPromptPending[i] = false;
+    }
 }
 
 public void OnClientConnected(int client)
 {
     g_iClientUserId[client] = GetClientUserId(client);
-    g_iReplaceTarget[client] = 0;
-    g_iReplaceDiscIdx[client] = -1;
+    g_bInReclaimPrompt[client] = false;
+    g_bReclaimPromptPending[client] = false;
+    g_bSuppressDisconnectRecord[client] = false;
+    ClearAskStateForSpectator(client);
 }
 
 public void OnClientPutInServer(int client)
 {
     g_iClientUserId[client] = GetClientUserId(client);
-    g_iReplaceTarget[client] = 0;
-    g_iReplaceDiscIdx[client] = -1;
+    g_bInReclaimPrompt[client] = false;
+    g_bReclaimPromptPending[client] = false;
+    g_bSuppressDisconnectRecord[client] = false;
+    ClearAskStateForSpectator(client);
 }
 
 public void OnClientPostAdminCheck(int client)
 {
     g_iClientUserId[client] = GetClientUserId(client);
 
-    if (!g_bIsMatchLive || IsFakeClient(client))
+    if (!g_bIsMatchLive || IsFakeClient(client) || IsOneVsOneMatch())
         return;
 
     char auth[64];
@@ -149,36 +446,28 @@ public void OnClientPostAdminCheck(int client)
     if (auth[0] == '\0' || StrEqual(auth, "BOT"))
         return;
 
-    int matchIdx = -1;
+    int now = GetTime();
+    int maxTime = g_cvReconnectTime.IntValue;
     for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
     {
-        if (g_DiscPlayers[i].active && StrEqual(g_DiscPlayers[i].auth, auth, false))
+        if (g_DiscPlayers[i].active && StrEqual(g_DiscPlayers[i].auth, auth, false) && (now - g_DiscPlayers[i].disconnectTime) > maxTime)
         {
-            matchIdx = i;
+            if (!g_DiscPlayers[i].replaced)
+            {
+                g_DiscPlayers[i].active = false;
+            }
             break;
-        }
-    }
-
-    if (matchIdx != -1)
-    {
-        int elapsed = GetTime() - g_DiscPlayers[matchIdx].disconnectTime;
-        int maxTime = g_cvReconnectTime.IntValue;
-        if (elapsed <= maxTime)
-        {
-            CreateTimer(1.5, Timer_PromptReconnectingPlayer, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
-        }
-        else
-        {
-            g_DiscPlayers[matchIdx].active = false;
-            CreateTimer(1.5, Timer_InformReconnectExpired, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
         }
     }
 }
 
 public void OnClientDisconnect(int client)
 {
-    g_iReplaceTarget[client] = 0;
-    g_iReplaceDiscIdx[client] = -1;
+    bool suppressRecord = g_bSuppressDisconnectRecord[client];
+    g_bSuppressDisconnectRecord[client] = false;
+    g_bInReclaimPrompt[client] = false;
+    g_bReclaimPromptPending[client] = false;
+    ClearAskStateForSpectator(client);
     
     int userId = g_iClientUserId[client];
     g_iClientUserId[client] = 0;
@@ -190,14 +479,7 @@ public void OnClientDisconnect(int client)
 
     if (userId > 0)
     {
-        for (int i = 1; i <= MaxClients; i++)
-        {
-            if (g_iReplaceTarget[i] == userId)
-            {
-                g_iReplaceTarget[i] = 0;
-                g_iReplaceDiscIdx[i] = -1;
-            }
-        }
+        CancelAsksForTarget(userId, false);
 
         for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
         {
@@ -210,7 +492,7 @@ public void OnClientDisconnect(int client)
         }
     }
 
-    if (g_bIsMatchLive && !IsFakeClient(client) && IsClientInGame(client))
+    if (!suppressRecord && g_bIsMatchLive && !IsOneVsOneMatch() && !IsFakeClient(client) && IsClientInGame(client))
     {
         int team = GetClientTeam(client);
         if (team == CS_TEAM_T || team == CS_TEAM_CT)
@@ -419,39 +701,49 @@ public int Handler_TeamAskChoiceMenu(Menu menu, MenuAction action, int param1, i
 
 void CheckSpectatorReclaim(int client)
 {
+    if (IsOneVsOneMatch())
+    {
+        if (TranslationPhraseExists("No spot to reclaim"))
+            WM_CPrintToChat(client, "%t", "No spot to reclaim");
+        else
+            WM_CPrintToChat(client, "{white}You do not have a reserved spot to reclaim.");
+        return;
+    }
+
     char auth[64];
     GetClientAuthId(client, AuthId_Steam2, auth, sizeof(auth));
 
-    int discIdx = -1;
-    for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
-    {
-        if (g_DiscPlayers[i].active && StrEqual(g_DiscPlayers[i].auth, auth, false))
-        {
-            discIdx = i;
-            break;
-        }
-    }
-
+    int discIdx = FindActiveTakenSpotForClient(client);
     if (discIdx != -1)
     {
         int elapsed = GetTime() - g_DiscPlayers[discIdx].disconnectTime;
         int maxTime = g_cvReconnectTime.IntValue;
-        if (elapsed <= maxTime)
+        int remaining = maxTime - elapsed;
+        int menuTime = (remaining < 20) ? remaining : 20;
+        if (menuTime < 5) menuTime = 5;
+        ShowReclaimPanel(client, discIdx, menuTime);
+        return;
+    }
+
+    int now = GetTime();
+    int maxTime = g_cvReconnectTime.IntValue;
+    int maxPerTeam = GetMaxTeamPlayers();
+    for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
+    {
+        if (g_DiscPlayers[i].active && StrEqual(g_DiscPlayers[i].auth, auth, false) && (now - g_DiscPlayers[i].disconnectTime) > maxTime)
         {
-            int remaining = maxTime - elapsed;
-            int menuTime = (remaining < 20) ? remaining : 20;
-            if (menuTime < 5) menuTime = 5;
-            ShowReclaimPanel(client, discIdx, menuTime);
-            return;
-        }
-        else
-        {
-            g_DiscPlayers[discIdx].active = false;
-            if (TranslationPhraseExists("Reconnect expired"))
-                WM_CPrintToChat(client, "%t", "Reconnect expired");
-            else
-                WM_CPrintToChat(client, "{white}Your reconnect window to reclaim your spot has expired.");
-            return;
+            bool wasTaken = g_DiscPlayers[i].replaced && IsReplacementHoldingSlot(i, client)
+                && (maxPerTeam <= 0 || CountTeamHumansExcluding(g_DiscPlayers[i].team, client) >= maxPerTeam);
+            g_DiscPlayers[i].active = false;
+            if (wasTaken)
+            {
+                if (TranslationPhraseExists("Reconnect expired"))
+                    WM_CPrintToChat(client, "%t", "Reconnect expired");
+                else
+                    WM_CPrintToChat(client, "{white}Your reconnect window to reclaim your spot has expired.");
+                return;
+            }
+            break;
         }
     }
 
@@ -647,13 +939,7 @@ public int Handler_DisconnectAskMenu(Menu menu, MenuAction action, int param1, i
 
 void SendAskDisconnectPanel(int spectator, int asker, int discIdx, bool printChat = true)
 {
-    g_iReplaceTarget[spectator] = GetClientUserId(asker);
-    g_iReplaceDiscIdx[spectator] = discIdx;
-
-    if (printChat && asker > 0 && IsClientInGame(asker))
-    {
-        WM_CPrintToChat(asker, "%t", "Asked", spectator);
-    }
+    ClearAskStateForSpectator(spectator);
 
     Panel panel = new Panel();
     char buffer[128];
@@ -675,10 +961,21 @@ void SendAskDisconnectPanel(int spectator, int asker, int discIdx, bool printCha
     panel.DrawText("-----------------------------");
     panel.DrawText(" ");
     
-    panel.Send(spectator, Handler_AskPanel, 10);
+    bool sent = panel.Send(spectator, Handler_AskPanel, 10);
     delete panel;
 
-    CreateTimer(10.0, Timer_AskTimeout, GetClientUserId(spectator));
+    if (sent)
+    {
+        g_iReplaceTarget[spectator] = GetClientUserId(asker);
+        g_iReplaceDiscIdx[spectator] = discIdx;
+        g_bReplaceIsAFK[spectator] = false;
+        g_hAskTimeoutTimer[spectator] = CreateTimer(10.0, Timer_AskTimeout, GetClientUserId(spectator));
+
+        if (printChat && asker > 0 && IsClientInGame(asker))
+        {
+            WM_CPrintToChat(asker, "%t", "Asked", spectator);
+        }
+    }
 }
 
 void AttemptAsk(int client)
@@ -793,15 +1090,235 @@ public int Handler_AskMenu(Menu menu, MenuAction action, int param1, int param2)
     return 0;
 }
 
+void ClearAskStateForSpectator(int client)
+{
+    g_iReplaceTarget[client] = 0;
+    g_iReplaceDiscIdx[client] = -1;
+    g_bReplaceIsAFK[client] = false;
+    if (g_hAskTimeoutTimer[client] != null)
+    {
+        delete g_hAskTimeoutTimer[client];
+        g_hAskTimeoutTimer[client] = null;
+    }
+}
+
+void CancelAsksForTarget(int targetUserId, bool onlyAfk = false, int excludeClient = 0)
+{
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i == excludeClient)
+        {
+            continue;
+        }
+
+        if (g_iReplaceTarget[i] == targetUserId && (!onlyAfk || g_bReplaceIsAFK[i]))
+        {
+            bool wasAfk = g_bReplaceIsAFK[i];
+            ClearAskStateForSpectator(i);
+            if (wasAfk && IsClientInGame(i) && !IsFakeClient(i))
+            {
+                CancelClientMenu(i);
+            }
+        }
+    }
+}
+
+void ClearDisconnectedEntryByAuth(const char[] auth)
+{
+    for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
+    {
+        if (g_DiscPlayers[i].active && StrEqual(g_DiscPlayers[i].auth, auth, false))
+        {
+            g_DiscPlayers[i].active = false;
+            g_DiscPlayers[i].replaced = false;
+            g_DiscPlayers[i].replacementUserId = 0;
+            g_DiscPlayers[i].replacementAuth[0] = '\0';
+        }
+    }
+}
+
+void RecordReplacedPlayerEntry(int original, int replacement, const char[] auth)
+{
+    int discIdx = -1;
+    for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
+    {
+        if (g_DiscPlayers[i].active && StrEqual(g_DiscPlayers[i].auth, auth, false))
+        {
+            discIdx = i;
+            break;
+        }
+    }
+
+    if (discIdx == -1)
+    {
+        for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
+        {
+            if (!g_DiscPlayers[i].active)
+            {
+                discIdx = i;
+                break;
+            }
+        }
+    }
+
+    if (discIdx == -1)
+    {
+        return;
+    }
+
+    int pClass = HasEntProp(original, Prop_Send, "m_iClass") ? GetEntProp(original, Prop_Send, "m_iClass") : 1;
+    if (pClass <= 0 || pClass > 4)
+    {
+        pClass = 1;
+    }
+
+    strcopy(g_DiscPlayers[discIdx].auth, sizeof(g_DiscPlayers[].auth), auth);
+    GetClientName(original, g_DiscPlayers[discIdx].name, sizeof(g_DiscPlayers[].name));
+    g_DiscPlayers[discIdx].team = GetClientTeam(original);
+    g_DiscPlayers[discIdx].disconnectTime = GetTime();
+    g_DiscPlayers[discIdx].frags = GetClientFrags(original);
+    g_DiscPlayers[discIdx].deaths = GetClientDeaths(original);
+    g_DiscPlayers[discIdx].money = HasEntProp(original, Prop_Send, "m_iAccount") ? GetEntProp(original, Prop_Send, "m_iAccount") : 800;
+    g_DiscPlayers[discIdx].playerClass = pClass;
+    g_DiscPlayers[discIdx].replaced = true;
+    g_DiscPlayers[discIdx].replacementUserId = GetClientUserId(replacement);
+    GetClientAuthId(replacement, AuthId_Steam2, g_DiscPlayers[discIdx].replacementAuth, sizeof(g_DiscPlayers[].replacementAuth));
+    g_DiscPlayers[discIdx].active = true;
+}
+
+void SuppressHelperClassMenu(int client)
+{
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_Helper_SuppressClassMenu") == FeatureStatus_Available)
+    {
+        Warmod_Helper_SuppressClassMenu(client);
+    }
+}
+
+bool IsClientInReconnectWindow(int client)
+{
+    return (FindActiveTakenSpotForClient(client) != -1);
+}
+
+bool IsSpectatorEligibleForAFKAsk(int client, int excludeClient = 0)
+{
+    return (client != excludeClient
+        && client > 0
+        && client <= MaxClients
+        && IsClientInGame(client)
+        && !IsFakeClient(client)
+        && GetClientTeam(client) <= 1
+        && g_iReplaceTarget[client] == 0
+        && !g_bInReclaimPrompt[client]
+        && !g_bReclaimPromptPending[client]
+        && !IsClientInReconnectWindow(client));
+}
+
+public int Native_HasOpenPrompt(Handle plugin, int numParams)
+{
+    int client = GetNativeCell(1);
+    if (client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
+    {
+        return false;
+    }
+
+    return (g_iReplaceTarget[client] != 0 || g_bInReclaimPrompt[client] || g_bReclaimPromptPending[client] || IsClientInReconnectWindow(client));
+}
+
+bool SendAskAFKPanel(int spectator, int afkClient)
+{
+    if (!IsSpectatorEligibleForAFKAsk(spectator, afkClient))
+    {
+        return false;
+    }
+
+    ClearAskStateForSpectator(spectator);
+
+    Panel panel = new Panel();
+    char buffer[128];
+
+    if (TranslationPhraseExists("MenuMessage_AFKReplace"))
+        Format(buffer, sizeof(buffer), "%T", "MenuMessage_AFKReplace", spectator, afkClient);
+    else
+        Format(buffer, sizeof(buffer), "AFK %N must be replaced", afkClient);
+    panel.SetTitle(buffer);
+    panel.DrawText(" ");
+    panel.DrawText("-----------------------------");
+
+    Format(buffer, sizeof(buffer), "%T", "Accept", spectator);
+    panel.DrawItem(buffer);
+
+    Format(buffer, sizeof(buffer), "%T", "Decline", spectator);
+    panel.DrawItem(buffer);
+
+    panel.DrawText("-----------------------------");
+    panel.DrawText(" ");
+
+    bool sent = panel.Send(spectator, Handler_AskPanel, 10);
+    delete panel;
+
+    if (sent)
+    {
+        g_iReplaceTarget[spectator] = GetClientUserId(afkClient);
+        g_iReplaceDiscIdx[spectator] = -1;
+        g_bReplaceIsAFK[spectator] = true;
+        g_hAskTimeoutTimer[spectator] = CreateTimer(10.0, Timer_AskTimeout, GetClientUserId(spectator));
+    }
+
+    return sent;
+}
+
+public int Native_OfferAFKReplace(Handle plugin, int numParams)
+{
+    int afkClient = GetNativeCell(1);
+    if (!g_bIsMatchLive || afkClient <= 0 || afkClient > MaxClients || !IsClientInGame(afkClient) || IsFakeClient(afkClient))
+    {
+        return 0;
+    }
+
+    int team = GetClientTeam(afkClient);
+    if (team != CS_TEAM_T && team != CS_TEAM_CT)
+    {
+        return 0;
+    }
+
+    int offered = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsSpectatorEligibleForAFKAsk(i, afkClient))
+        {
+            if (SendAskAFKPanel(i, afkClient))
+            {
+                offered++;
+            }
+        }
+    }
+    return offered;
+}
+
+public int Native_CancelAFK(Handle plugin, int numParams)
+{
+    int afkClient = GetNativeCell(1);
+    if (afkClient <= 0 || afkClient > MaxClients)
+    {
+        return 0;
+    }
+
+    int targetUserId = g_iClientUserId[afkClient];
+    if (targetUserId == 0 && IsClientInGame(afkClient))
+    {
+        targetUserId = GetClientUserId(afkClient);
+    }
+
+    if (targetUserId > 0)
+    {
+        CancelAsksForTarget(targetUserId, true);
+    }
+    return 0;
+}
+
 void SendAskPanel(int spectator, int asker, bool printChat = true)
 {
-    g_iReplaceTarget[spectator] = GetClientUserId(asker);
-    g_iReplaceDiscIdx[spectator] = -1;
-
-    if (printChat)
-    {
-        WM_CPrintToChat(asker, "%t", "Asked", spectator);
-    }
+    ClearAskStateForSpectator(spectator);
 
     Panel panel = new Panel();
     char buffer[128];
@@ -820,19 +1337,30 @@ void SendAskPanel(int spectator, int asker, bool printChat = true)
     panel.DrawText("-----------------------------");
     panel.DrawText(" ");
     
-    panel.Send(spectator, Handler_AskPanel, 10);
+    bool sent = panel.Send(spectator, Handler_AskPanel, 10);
     delete panel;
 
-    CreateTimer(10.0, Timer_AskTimeout, GetClientUserId(spectator));
+    if (sent)
+    {
+        g_iReplaceTarget[spectator] = GetClientUserId(asker);
+        g_iReplaceDiscIdx[spectator] = -1;
+        g_bReplaceIsAFK[spectator] = false;
+        g_hAskTimeoutTimer[spectator] = CreateTimer(10.0, Timer_AskTimeout, GetClientUserId(spectator));
+
+        if (printChat)
+        {
+            WM_CPrintToChat(asker, "%t", "Asked", spectator);
+        }
+    }
 }
 
 public Action Timer_AskTimeout(Handle timer, any userid)
 {
     int client = GetClientOfUserId(userid);
-    if (client > 0)
+    if (client > 0 && timer == g_hAskTimeoutTimer[client])
     {
-        g_iReplaceTarget[client] = 0;
-        g_iReplaceDiscIdx[client] = -1;
+        g_hAskTimeoutTimer[client] = null;
+        ClearAskStateForSpectator(client);
     }
     return Plugin_Stop;
 }
@@ -841,16 +1369,75 @@ public int Handler_AskPanel(Menu menu, MenuAction action, int param1, int param2
 {
     if (action == MenuAction_Select)
     {
-        int asker = GetClientOfUserId(g_iReplaceTarget[param1]);
+        int targetUserId = g_iReplaceTarget[param1];
+        int asker = GetClientOfUserId(targetUserId);
         int discIdx = g_iReplaceDiscIdx[param1];
+        bool isAfk = g_bReplaceIsAFK[param1];
 
-        g_iReplaceTarget[param1] = 0;
-        g_iReplaceDiscIdx[param1] = -1;
+        ClearAskStateForSpectator(param1);
 
         if (param2 == 1) // Accept
         {
             if (!g_bIsMatchLive)
                 return 0;
+
+            if (isAfk)
+            {
+                if (GetClientTeam(param1) > 1)
+                {
+                    return 0;
+                }
+
+                if (asker == 0 || !IsClientInGame(asker) || IsFakeClient(asker) || GetClientTeam(asker) <= 1 || !IsPlayerAlive(asker))
+                {
+                    return 0;
+                }
+
+                if (GetFeatureStatus(FeatureType_Native, "Warmod_AFK_IsClientAFK") == FeatureStatus_Available && !Warmod_AFK_IsClientAFK(asker))
+                {
+                    return 0;
+                }
+
+                CancelAsksForTarget(targetUserId, false, param1);
+
+                char askerAuth[64];
+                GetClientAuthId(asker, AuthId_Steam2, askerAuth, sizeof(askerAuth));
+
+                bool blockRecover = true;
+                if (GetFeatureStatus(FeatureType_Native, "Warmod_AFK_ShouldBlockSlotRecover") == FeatureStatus_Available)
+                {
+                    blockRecover = Warmod_AFK_ShouldBlockSlotRecover();
+                }
+
+                if (askerAuth[0] != '\0' && !StrEqual(askerAuth, "BOT"))
+                {
+                    if (blockRecover || IsOneVsOneMatch())
+                    {
+                        ClearDisconnectedEntryByAuth(askerAuth);
+                    }
+                    else
+                    {
+                        RecordReplacedPlayerEntry(asker, param1, askerAuth);
+                    }
+                }
+
+                g_bSuppressDisconnectRecord[asker] = true;
+                ReplacePlayers(asker, param1, false);
+
+                if (TranslationPhraseExists("Replaced AFK"))
+                    WM_CPrintToChatAll("%t", "Replaced AFK", param1, asker);
+                else
+                    WM_CPrintToChatAll("{lightgreen}%N{white} has replaced AFK player {lightgreen}%N{white}!", param1, asker);
+
+                char kickReason[128];
+                if (TranslationPhraseExists("KickReason_AFKSystem"))
+                    Format(kickReason, sizeof(kickReason), "%T", "KickReason_AFKSystem", asker);
+                else
+                    strcopy(kickReason, sizeof(kickReason), "You have been kicked by AFK system!");
+
+                KickClient(asker, "%s", kickReason);
+                return 0;
+            }
 
             if (discIdx >= 0 && discIdx < MAX_DISCONNECTED_ENTRIES)
             {
@@ -883,10 +1470,17 @@ public int Handler_AskPanel(Menu menu, MenuAction action, int param1, int param2
         }
         else if (param2 == 2) // Decline
         {
-            if (asker > 0 && IsClientInGame(asker))
+            if (!isAfk && asker > 0 && IsClientInGame(asker))
             {
                 WM_CPrintToChat(asker, "%t", "Declined your request", param1);
             }
+        }
+    }
+    else if (action == MenuAction_Cancel)
+    {
+        if (param1 > 0 && param1 <= MaxClients)
+        {
+            ClearAskStateForSpectator(param1);
         }
     }
     return 0;
@@ -914,6 +1508,11 @@ void ReplaceDisconnectedPlayer(int spectator, int discIdx)
         SetEntProp(spectator, Prop_Send, "m_iJoiningState", 0);
     }
 
+    g_DiscPlayers[discIdx].replaced = true;
+    g_DiscPlayers[discIdx].replacementUserId = GetClientUserId(spectator);
+    GetClientAuthId(spectator, AuthId_Steam2, g_DiscPlayers[discIdx].replacementAuth, sizeof(g_DiscPlayers[].replacementAuth));
+
+    SuppressHelperClassMenu(spectator);
     CS_SwitchTeam(spectator, team);
 
     if (HasEntProp(spectator, Prop_Send, "m_iClass"))
@@ -962,10 +1561,6 @@ void ReplaceDisconnectedPlayer(int spectator, int discIdx)
     CreateTimer(0.1, Timer_CloseClientPanels, GetClientUserId(spectator), TIMER_FLAG_NO_MAPCHANGE);
     CreateTimer(0.3, Timer_CloseClientPanels, GetClientUserId(spectator), TIMER_FLAG_NO_MAPCHANGE);
 
-    g_DiscPlayers[discIdx].replaced = true;
-    g_DiscPlayers[discIdx].replacementUserId = GetClientUserId(spectator);
-    GetClientAuthId(spectator, AuthId_Steam2, g_DiscPlayers[discIdx].replacementAuth, sizeof(g_DiscPlayers[].replacementAuth));
-
     if (TranslationPhraseExists("Replaced disconnected"))
         WM_CPrintToChatAll("%t", "Replaced disconnected", spectator, g_DiscPlayers[discIdx].name);
     else
@@ -975,12 +1570,21 @@ void ReplaceDisconnectedPlayer(int spectator, int discIdx)
 void ReplacePlayers(int asker, int spectator, bool printChat = true)
 {
     int askerUserId = GetClientUserId(asker);
-    for (int i = 1; i <= MaxClients; i++)
+    CancelAsksForTarget(askerUserId, false);
+
+    if (!IsOneVsOneMatch())
     {
-        if (g_iReplaceTarget[i] == askerUserId)
+        int replacementUserId = GetClientUserId(spectator);
+        char replacementAuth[64];
+        replacementAuth[0] = '\0';
+        GetClientAuthId(spectator, AuthId_Steam2, replacementAuth, sizeof(replacementAuth));
+        for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
         {
-            g_iReplaceTarget[i] = 0;
-            g_iReplaceDiscIdx[i] = -1;
+            if (g_DiscPlayers[i].active && g_DiscPlayers[i].replaced && g_DiscPlayers[i].replacementUserId == askerUserId)
+            {
+                g_DiscPlayers[i].replacementUserId = replacementUserId;
+                strcopy(g_DiscPlayers[i].replacementAuth, sizeof(g_DiscPlayers[].replacementAuth), replacementAuth);
+            }
         }
     }
 
@@ -1015,6 +1619,7 @@ void ReplacePlayers(int asker, int spectator, bool printChat = true)
         SetEntProp(spectator, Prop_Send, "m_iJoiningState", 0);
     }
 
+    SuppressHelperClassMenu(spectator);
     CS_SwitchTeam(spectator, team);
 
     if (HasEntProp(spectator, Prop_Send, "m_iClass"))
@@ -1198,37 +1803,23 @@ void ReplacePlayers(int asker, int spectator, bool printChat = true)
 public Action Timer_PromptReconnectingPlayer(Handle timer, any userid)
 {
     int client = GetClientOfUserId(userid);
-    if (client <= 0 || !IsClientInGame(client) || !g_bIsMatchLive)
+    if (client <= 0 || client > MaxClients)
         return Plugin_Stop;
 
-    char auth[64];
-    GetClientAuthId(client, AuthId_Steam2, auth, sizeof(auth));
+    g_bReclaimPromptPending[client] = false;
 
-    int discIdx = -1;
-    for (int i = 0; i < MAX_DISCONNECTED_ENTRIES; i++)
-    {
-        if (g_DiscPlayers[i].active && StrEqual(g_DiscPlayers[i].auth, auth, false))
-        {
-            discIdx = i;
-            break;
-        }
-    }
+    if (!IsClientInGame(client) || !g_bIsMatchLive || IsOneVsOneMatch())
+        return Plugin_Stop;
 
+    if (GetClientTeam(client) > CS_TEAM_SPECTATOR)
+        return Plugin_Stop;
+
+    int discIdx = FindActiveTakenSpotForClient(client);
     if (discIdx == -1)
         return Plugin_Stop;
 
     int elapsed = GetTime() - g_DiscPlayers[discIdx].disconnectTime;
     int maxTime = g_cvReconnectTime.IntValue;
-    if (elapsed > maxTime)
-    {
-        g_DiscPlayers[discIdx].active = false;
-        if (TranslationPhraseExists("Reconnect expired"))
-            WM_CPrintToChat(client, "%t", "Reconnect expired");
-        else
-            WM_CPrintToChat(client, "{white}Your reconnect window to reclaim your spot has expired.");
-        return Plugin_Stop;
-    }
-
     int remaining = maxTime - elapsed;
     int menuTime = (remaining < 20) ? remaining : 20;
     if (menuTime < 5) menuTime = 5;
@@ -1300,14 +1891,18 @@ void ShowReclaimPanel(int client, int discIdx, int timeout)
     panel.DrawText("-----------------------------");
     panel.DrawText(" ");
 
-    panel.Send(client, Handler_ReclaimPanel, timeout);
+    bool sent = panel.Send(client, Handler_ReclaimPanel, timeout);
     delete panel;
+
+    g_bInReclaimPrompt[client] = sent;
 }
 
 public int Handler_ReclaimPanel(Menu menu, MenuAction action, int param1, int param2)
 {
     if (action == MenuAction_Select)
     {
+        g_bInReclaimPrompt[param1] = false;
+
         if (param2 == 1) // Yes, return
         {
             if (!g_bIsMatchLive)
@@ -1356,12 +1951,12 @@ public int Handler_ReclaimPanel(Menu menu, MenuAction action, int param1, int pa
                 int replacer = GetClientOfUserId(g_DiscPlayers[discIdx].replacementUserId);
                 if (replacer > 0 && IsClientInGame(replacer) && GetClientTeam(replacer) == team)
                 {
+                    g_DiscPlayers[discIdx].active = false;
                     ReplacePlayers(replacer, param1, false);
                     if (TranslationPhraseExists("Reclaimed spot from replacement"))
                         WM_CPrintToChatAll("%t", "Reclaimed spot from replacement", param1, replacer);
                     else
                         WM_CPrintToChatAll("{lightgreen}%N{white} has reconnected and reclaimed his spot from {lightgreen}%N{white}!", param1, replacer);
-                    g_DiscPlayers[discIdx].active = false;
                     return 0;
                 }
             }
@@ -1378,6 +1973,7 @@ public int Handler_ReclaimPanel(Menu menu, MenuAction action, int param1, int pa
                 SetEntProp(param1, Prop_Send, "m_iJoiningState", 0);
             }
 
+            SuppressHelperClassMenu(param1);
             CS_SwitchTeam(param1, team);
 
             if (HasEntProp(param1, Prop_Send, "m_iClass"))
@@ -1452,6 +2048,13 @@ public int Handler_ReclaimPanel(Menu menu, MenuAction action, int param1, int pa
                 WM_CPrintToChat(param1, "{white}You chose not to return to the match.");
         }
     }
+    else if (action == MenuAction_Cancel)
+    {
+        if (param1 > 0 && param1 <= MaxClients)
+        {
+            g_bInReclaimPrompt[param1] = false;
+        }
+    }
     return 0;
 }
 
@@ -1520,7 +2123,7 @@ void CloseClientVGUIPanels(int client)
     if (IsPlayerAlive(client))
     {
         ShowVGUIPanel(client, "specgui", kvClose, false);
-        ClientCommand(client, "spec_mode 0; cancelselect");
+        ClientCommand(client, "cancelselect");
     }
     else
     {
