@@ -165,11 +165,15 @@ new bool:g_t_had_knife = false;
 new bool:round_end = false;
 new bool:g_bRoundFreezeEnded = false;
 new bool:g_bSpawnedThisRound[MAXPLAYERS + 1];
+new bool:g_bJoinedMidRound[MAXPLAYERS + 1];
+new bool:g_bRound1MoneyShown = false;
 new Handle:g_hHudSync = INVALID_HANDLE;
 new Handle:g_half_auto_timer = INVALID_HANDLE;
 new bool:g_bCleanWeaponsDirty = false;
 new g_last_needed_hud = -1;
 new Handle:g_h_half_wait_timer = INVALID_HANDLE;
+new Handle:g_h_lo3_forward_timer = INVALID_HANDLE;
+new Handle:g_h_restore_scores_timer = INVALID_HANDLE;
 new g_half_wait_ticks = 0;
 
 /* modes */
@@ -357,7 +361,7 @@ public OnPluginStart()
 	g_h_cvar_hide = CreateConVar("wm_cvar_hide", "1", "Enable or disable hiding 'Server cvar changed' messages in chat (1 = clean competitive chat, 0 = show notifications)");
 	g_h_body_remove = CreateConVar("wm_remove_ragdoll", "1", "Enable or disable the removal of ragdolls after wm_remove_ragdoll_delay seconds of time after death");
 	g_h_body_delay = CreateConVar("wm_remove_ragdoll_delay", "2", "The ammount of time to wait before removing corpses", 0, true, 0.0);
-	g_h_deathcam_remove = CreateConVar("wm_remove_deathcam", "1", "Enable or disable the switching of views after wm_remove_deathcam_delay seconds of time after death");
+	g_h_deathcam_remove = CreateConVar("wm_remove_deathcam", "0", "Enable or disable the switching of views after wm_remove_deathcam_delay seconds of time after death");
 	g_h_deathcam_delay = CreateConVar("wm_remove_deathcam_delay", "1.4", "The ammount of time to wait before switching a players view after death", 0, true, 1.4);
 	g_h_warmup_respawn = CreateConVar("wm_warmup_respawn", "1", "Enable or disable the respawning of players in warmup");
 	g_h_spawn_protection = CreateConVar("wm_spawn_protection", "5", "Sets warmup respawn spawn protection duration in seconds (0 = disabled)", 0, true, 0.0);
@@ -580,6 +584,7 @@ public OnClientPutInServer(client)
 	g_bSpawnProtected[client] = false;
 	g_bAwaitingWarmupClass[client] = false;
 	g_bSpawnedThisRound[client] = false;
+	g_bJoinedMidRound[client] = false;
 	g_iJoinClassRetry[client] = 0;
 	g_hSpawnProtectionTimer[client] = INVALID_HANDLE;
 	SDKHook(client, SDKHook_OnTakeDamage, Hook_OnTakeDamage);
@@ -596,6 +601,7 @@ public OnClientDisconnect(client)
 	g_bInfoPanelOpen[client] = false;
 	g_bAwaitingWarmupClass[client] = false;
 	g_bSpawnedThisRound[client] = false;
+	g_bJoinedMidRound[client] = false;
 	g_iJoinClassRetry[client] = 0;
 	user_damage[client][0] = '\0';
 
@@ -647,6 +653,37 @@ public Action:OnClientCommand(client, args)
 	return Plugin_Continue;
 }
 
+/* KillMatchStartTimers */
+
+stock KillMatchStartTimers()
+{
+	if (g_hCountdownTimer != INVALID_HANDLE)
+	{
+		KillTimer(g_hCountdownTimer);
+		g_hCountdownTimer = INVALID_HANDLE;
+	}
+	if (g_half_auto_timer != INVALID_HANDLE)
+	{
+		KillTimer(g_half_auto_timer);
+		g_half_auto_timer = INVALID_HANDLE;
+	}
+	if (g_h_half_wait_timer != INVALID_HANDLE)
+	{
+		KillTimer(g_h_half_wait_timer);
+		g_h_half_wait_timer = INVALID_HANDLE;
+	}
+	if (g_h_lo3_forward_timer != INVALID_HANDLE)
+	{
+		KillTimer(g_h_lo3_forward_timer);
+		g_h_lo3_forward_timer = INVALID_HANDLE;
+	}
+	if (g_h_restore_scores_timer != INVALID_HANDLE)
+	{
+		KillTimer(g_h_restore_scores_timer);
+		g_h_restore_scores_timer = INVALID_HANDLE;
+	}
+}
+
 /* ResetMatch */
 
 ResetMatch(bool:silent)
@@ -667,28 +704,15 @@ ResetMatch(bool:silent)
 	g_live = false;
 	g_first_half = true;
 	RemoveAllSpawnProtection();
-
-	if (g_hCountdownTimer != INVALID_HANDLE)
-	{
-		KillTimer(g_hCountdownTimer);
-		g_hCountdownTimer = INVALID_HANDLE;
-	}
-	if (g_half_auto_timer != INVALID_HANDLE)
-	{
-		KillTimer(g_half_auto_timer);
-		g_half_auto_timer = INVALID_HANDLE;
-	}
-	if (g_h_half_wait_timer != INVALID_HANDLE)
-	{
-		KillTimer(g_h_half_wait_timer);
-		g_h_half_wait_timer = INVALID_HANDLE;
-	}
+	KillMatchStartTimers();
 	g_should_restore_player_scores = false;
+	g_bRound1MoneyShown = false;
 	for (new i = 1; i <= MaxClients; i++)
 	{
 		g_saved_kills[i] = 0;
 		g_saved_deaths[i] = 0;
 		g_bInfoPanelOpen[i] = false;
+		g_bJoinedMidRound[i] = false;
 	}
 
 	ResetMatchScores();
@@ -728,6 +752,7 @@ ResetHalf(bool:silent)
 	g_t_score = false;
 	g_t_knife = false;
 	g_playing_out = false;
+	KillMatchStartTimers();
 	SetAllCancelled(false);
 	ReadyChangeAll(false);
 	ResetHalfScores();
@@ -1276,11 +1301,7 @@ public Action:ForceEnd(client, args)
 	ReadyChangeAll(false);
 	SetAllCancelled(false);
 	ReadySystem(false);
-	if (g_hCountdownTimer != INVALID_HANDLE)
-	{
-		KillTimer(g_hCountdownTimer);
-		g_hCountdownTimer = INVALID_HANDLE;
-	}
+	KillMatchStartTimers();
 
 	CallForwardSafe(g_f_on_end_match);
 	ResetMatch(true);
@@ -1546,14 +1567,6 @@ ReadyInfoPriv(client)
 	}
 }
 
-/* SwitchCameraTimer */
-
-SwitchCameraTimer(client, Float:delay)
-{
-	ResetSwitchCameraTimer(client);
-	g_deathcam_delays[client] = CreateTimer(delay, SpecNextFake, client);
-}
-
 /* ResetSwitchCameraTimer */
 
 ResetSwitchCameraTimer(client, bool:killTimer=true)
@@ -1603,7 +1616,8 @@ public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 	g_bRoundFreezeEnded = false;
 	for (new i = 1; i <= MaxClients; i++)
 	{
-		g_bSpawnedThisRound[i] = false;
+		g_bSpawnedThisRound[i] = (IsClientInGame(i) && IsPlayerAlive(i));
+		g_bJoinedMidRound[i] = false;
 	}
 	ResetSwitchCameraTimers();
 	CreateTimer(0.2, Timer_RoundStartLateJoinerRespawn, _, TIMER_FLAG_NO_MAPCHANGE);
@@ -1681,42 +1695,53 @@ public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 
 	if (g_match && g_live && !g_t_knife && g_t_money && GetConVarBool(g_h_round_money) && g_i_account != -1)
 	{
-		new the_money[MAXPLAYERS + 1];
-		new num_players = 0;
+		g_bRound1MoneyShown = true;
+		PrintAllTeamsMoney();
+	}
+}
 
-		for (new iP = 1; iP <= MaxClients; iP++)
+stock PrintAllTeamsMoney()
+{
+	if (!GetConVarBool(g_h_round_money) || g_i_account == -1)
+	{
+		return;
+	}
+
+	new the_money[MAXPLAYERS + 1];
+	new num_players = 0;
+
+	for (new iP = 1; iP <= MaxClients; iP++)
+	{
+		if (IsClientInGame(iP) && !IsFakeClient(iP) && GetClientTeam(iP) > 1)
 		{
-			if (IsClientInGame(iP) && !IsFakeClient(iP) && GetClientTeam(iP) > 1)
-			{
-				the_money[num_players] = iP;
-				num_players++;
-			}
+			the_money[num_players] = iP;
+			num_players++;
 		}
+	}
 
-		SortCustom1D(the_money, num_players, SortMoney);
+	SortCustom1D(the_money, num_players, SortMoney);
 
-		new String:m_player_name[32];
-		new String:m_player_money[10];
+	new String:m_player_name[32];
+	new String:m_player_money[10];
 
-		for (new iR = 1; iR <= MaxClients; iR++)
+	for (new iR = 1; iR <= MaxClients; iR++)
+	{
+		if (!IsClientInGame(iR) || IsFakeClient(iR)) continue;
+
+		if (GetClientTeam(iR) <= 1) continue;
+
+		SetGlobalTransTarget(iR);
+		CPrintToChat(iR, "%t", "Money Separator");
+
+		for (new x = 0; x < num_players; x++)
 		{
-			if (!IsClientInGame(iR) || IsFakeClient(iR)) continue;
-
-			if (GetClientTeam(iR) <= 1) continue;
-
-			SetGlobalTransTarget(iR);
-			CPrintToChat(iR, "%t", "Money Separator");
-
-			for (new x = 0; x < num_players; x++)
+			if (GetClientTeam(iR) == GetClientTeam(the_money[x]))
 			{
-				if (GetClientTeam(iR) == GetClientTeam(the_money[x]))
-				{
-					GetClientName(the_money[x], m_player_name, sizeof(m_player_name));
-					IntToMoney(GetEntData(the_money[x], g_i_account), m_player_money, sizeof(m_player_money));
+				GetClientName(the_money[x], m_player_name, sizeof(m_player_name));
+				IntToMoney(GetEntData(the_money[x], g_i_account), m_player_money, sizeof(m_player_money));
 
-					SetGlobalTransTarget(iR);
-					CPrintToChat(iR, "%t", (GetClientTeam(the_money[x]) == 2) ? "Money Line T" : "Money Line CT", m_player_name, m_player_money, "");
-				}
+				SetGlobalTransTarget(iR);
+				CPrintToChat(iR, "%t", (GetClientTeam(the_money[x]) == 2) ? "Money Line T" : "Money Line CT", m_player_name, m_player_money, "");
 			}
 		}
 	}
@@ -1724,18 +1749,34 @@ public Event_Round_Start(Handle:event, const String:name[], bool:dontBroadcast)
 
 public Action:Timer_RoundStartLateJoinerRespawn(Handle:timer)
 {
-	if (round_end || g_bRoundFreezeEnded || IsCaptainPhaseRunning())
+	new bool:isWarmup = (!g_live && !g_match && !g_t_knife);
+	if (round_end || IsCaptainPhaseRunning() || (!isWarmup && g_bRoundFreezeEnded))
 	{
 		return Plugin_Stop;
 	}
 
 	for (new i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientInGame(i) && !IsFakeClient(i))
+		if (IsClientInGame(i) && !IsClientSourceTV(i))
 		{
+			new bool:isBot = IsFakeClient(i);
+			if (!isWarmup && isBot)
+			{
+				continue;
+			}
+
 			new team = GetClientTeam(i);
 			if ((team == 2 || team == 3) && !IsPlayerAlive(i))
 			{
+				if (isWarmup && !isBot)
+				{
+					if (g_bAwaitingWarmupClass[i]
+						|| (HasEntProp(i, Prop_Send, "m_iJoiningState") && GetEntProp(i, Prop_Send, "m_iJoiningState") != 0)
+						|| (HasEntProp(i, Prop_Send, "m_iClass") && GetEntProp(i, Prop_Send, "m_iClass") == 0))
+					{
+						continue;
+					}
+				}
 				if (HasEntProp(i, Prop_Send, "m_iClass"))
 				{
 					new classId = GetEntProp(i, Prop_Send, "m_iClass");
@@ -2080,7 +2121,8 @@ public Event_Player_Spawn(Handle:event, const String:name[], bool:dontBroadcast)
 	{
 		RemoveSpawnProtection(client);
 
-		if (g_live && g_match && !g_t_knife && !round_end && g_bRoundFreezeEnded && !g_bSpawnedThisRound[client] && !IsCaptainPhaseRunning())
+		if (g_live && g_match && !g_t_knife && !IsCaptainPhaseRunning()
+			&& ((g_bRoundFreezeEnded && !round_end && !g_bSpawnedThisRound[client]) || g_bJoinedMidRound[client]))
 		{
 			ForcePlayerSuicide(client);
 			ScheduleCloseSpectatorPanels(client);
@@ -2089,6 +2131,7 @@ public Event_Player_Spawn(Handle:event, const String:name[], bool:dontBroadcast)
 		}
 
 		g_bSpawnedThisRound[client] = true;
+		g_bJoinedMidRound[client] = false;
 		return;
 	}
 
@@ -2288,33 +2331,6 @@ public Event_Player_Death(Handle:event, const String:name[], bool:dontBroadcast)
 
 	if (g_live)
 	{
-		if (GetConVarBool(g_h_deathcam_remove))
-		{
-			if (g_h_force_camera == INVALID_HANDLE)
-			{
-				g_h_force_camera = FindConVar("mp_forcecamera");
-			}
-			if (g_h_force_camera != INVALID_HANDLE && GetConVarInt(g_h_force_camera) == 1)
-			{
-				if (GetNumAlive(GetClientTeam(victim)) > 0)
-				{
-					SwitchCameraTimer(victim, GetConVarFloat(g_h_deathcam_delay));
-					new target;
-					for (new i = 1; i <= MaxClients; i++)
-					{
-						if (i != victim && IsClientInGame(i) && !IsFakeClient(i) && !IsPlayerAlive(i) && GetClientTeam(i) == GetClientTeam(victim))
-						{
-							target = GetEntPropEnt(i, Prop_Send, "m_hObserverTarget");
-							if (target > 0 && target <= MaxClients && IsClientInGame(target) && IsClientObserver(target))
-							{
-								SwitchCameraTimer(i, GetConVarFloat(g_h_deathcam_delay));
-							}
-						}
-					}
-				}
-			}
-		}
-
 		if (g_h_fade_to_black == INVALID_HANDLE)
 		{
 			g_h_fade_to_black = FindConVar("mp_fadetoblack");
@@ -2410,13 +2426,37 @@ public Event_Player_Team(Handle:event, const String:name[], bool:dontBroadcast)
 
 	if (client > 0 && IsClientInGame(client))
 	{
+		if (old_team != new_team)
+		{
+			if (new_team > 1 && g_live && g_match && !g_t_knife && (g_bRoundFreezeEnded || round_end) && !IsCaptainPhaseRunning())
+			{
+				g_bJoinedMidRound[client] = true;
+			}
+			else if (new_team <= 1)
+			{
+				g_bJoinedMidRound[client] = false;
+			}
+		}
+
 		if (old_team != new_team && !g_match && !g_live && !g_t_knife
 			&& GetConVarBool(g_h_warmup_respawn) && new_team > 1)
 		{
-			g_bAwaitingWarmupClass[client] = true;
-			if (HasEntProp(client, Prop_Send, "m_iClass"))
+			if (!IsFakeClient(client))
 			{
-				SetEntProp(client, Prop_Send, "m_iClass", 0);
+				g_bAwaitingWarmupClass[client] = true;
+				if (HasEntProp(client, Prop_Send, "m_iClass"))
+				{
+					SetEntProp(client, Prop_Send, "m_iClass", 0);
+				}
+			}
+			else
+			{
+				g_bAwaitingWarmupClass[client] = false;
+				if (HasEntProp(client, Prop_Send, "m_iClass") && GetEntProp(client, Prop_Send, "m_iClass") == 0)
+				{
+					SetEntProp(client, Prop_Send, "m_iClass", 1);
+				}
+				CreateTimer(0.2, Timer_WarmupRespawn, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 			}
 		}
 		else if (old_team != new_team)
@@ -2470,6 +2510,7 @@ public Action:Listener_JoinClass(client, const String:command[], args)
 		{
 			SetEntProp(client, Prop_Send, "m_iClass", classId);
 		}
+		g_bAwaitingWarmupClass[client] = false;
 
 		g_iJoinClassRetry[client] = 0;
 		RequestFrame(Frame_JoinClassRespawn, GetClientUserId(client));
@@ -3051,7 +3092,8 @@ CheckScores()
 					ApplyBreakWarmupSettings();
 					if (!g_ready_enabled)
 					{
-						CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
+						if (g_half_auto_timer != INVALID_HANDLE) KillTimer(g_half_auto_timer);
+						g_half_auto_timer = CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
 					}
 				}
 				else if (GetConVarInt(g_h_overtime) == 2)
@@ -3076,7 +3118,8 @@ CheckScores()
 					ApplyBreakWarmupSettings();
 					if (!g_ready_enabled)
 					{
-						CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
+						if (g_half_auto_timer != INVALID_HANDLE) KillTimer(g_half_auto_timer);
+						g_half_auto_timer = CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
 					}
 				}
 				else
@@ -3213,7 +3256,8 @@ CheckScores()
 					ApplyBreakWarmupSettings();
 					if (!g_ready_enabled)
 					{
-						CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
+						if (g_half_auto_timer != INVALID_HANDLE) KillTimer(g_half_auto_timer);
+						g_half_auto_timer = CreateTimer(3.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
 					}
 
 					return;
@@ -3699,26 +3743,23 @@ CheckReady()
 
 /* LiveOn3 */
 
-LiveOn3(bool:e_war)
+	LiveOn3(bool:e_war)
 {
 	RemoveAllSpawnProtection();
 	g_bRoundFreezeEnded = false;
 	round_end = false;
+	g_bRound1MoneyShown = false;
 	for (new i = 1; i <= MaxClients; i++)
 	{
 		g_bSpawnedThisRound[i] = false;
+		g_bJoinedMidRound[i] = false;
 	}
-	if (g_h_half_wait_timer != INVALID_HANDLE)
-	{
-		KillTimer(g_h_half_wait_timer);
-		g_h_half_wait_timer = INVALID_HANDLE;
-	}
+	KillMatchStartTimers();
 
 	CallForwardSafe(g_f_on_live_starting);   
 	g_bPendingEWar = e_war;
 	g_iCountdown = 5;
 
-	if (g_hCountdownTimer != INVALID_HANDLE) KillTimer(g_hCountdownTimer);
 	g_hCountdownTimer = CreateTimer(1.0, Timer_Countdown, _, TIMER_REPEAT);
 }
 
@@ -3729,9 +3770,12 @@ ExecuteLiveOn3(bool:e_war)
 	RemoveAllSpawnProtection();
 	g_bRoundFreezeEnded = false;
 	round_end = false;
+	g_bRound1MoneyShown = false;
+	KillMatchStartTimers();
 	for (new i = 1; i <= MaxClients; i++)
 	{
 		g_bSpawnedThisRound[i] = false;
+		g_bJoinedMidRound[i] = false;
 	}
 
 	for (new i = 1; i <= MaxClients; i++)
@@ -3848,8 +3892,10 @@ ExecuteLiveOn3(bool:e_war)
 	}
 
 	CreateTimer(5.5, Timer_ThirdRestartScoreInject, _, TIMER_FLAG_NO_MAPCHANGE);
-	CreateTimer(3.5, Timer_FireLO3Forward, _, TIMER_FLAG_NO_MAPCHANGE);
-	CreateTimer(5.5, Timer_RestoreAllScores, _, TIMER_FLAG_NO_MAPCHANGE);
+	if (g_h_lo3_forward_timer != INVALID_HANDLE) KillTimer(g_h_lo3_forward_timer);
+	g_h_lo3_forward_timer = CreateTimer(3.5, Timer_FireLO3Forward, _, TIMER_FLAG_NO_MAPCHANGE);
+	if (g_h_restore_scores_timer != INVALID_HANDLE) KillTimer(g_h_restore_scores_timer);
+	g_h_restore_scores_timer = CreateTimer(5.5, Timer_RestoreAllScores, _, TIMER_FLAG_NO_MAPCHANGE);
 
 	g_match = true;
 	g_live = false;
@@ -4204,11 +4250,7 @@ public Action:CancelMatch(client, args)
 	ReadyChangeAll(false);
 	SetAllCancelled(false);
 	ReadySystem(false);
-	if (g_hCountdownTimer != INVALID_HANDLE)
-	{
-		KillTimer(g_hCountdownTimer);
-		g_hCountdownTimer = INVALID_HANDLE;
-	}
+	KillMatchStartTimers();
 	CallForwardSafe(g_f_on_match_cancelled);   
 	ResetMatch(false);
 
@@ -5573,8 +5615,6 @@ stock CloseSpectatorPanels(client)
 		ShowVGUIPanel(client, "overview", kv, false);
 		CloseHandle(kv);
 
-		ClientCommand(client, "spec_mode 0");
-
 		if (IsPlayerAlive(client))
 		{
 			if (HasEntProp(client, Prop_Send, "m_iObserverMode"))
@@ -5630,11 +5670,6 @@ public Action:Hook_VGUIMenuWarmup(UserMsg:msg_id, Handle:bf, const players[], pl
 					return Plugin_Handled;
 				}
 			}
-		}
-
-		if (!g_live && !g_match)
-		{
-			return Plugin_Handled;
 		}
 	}
 	return Plugin_Continue;
@@ -6284,7 +6319,24 @@ SpecTarget(client, target)
 {
 	SetEntProp(client, Prop_Send, "m_iObserverMode", 4);
 	SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", target);
-	CreateTimer(0.5, Timer_SpecTarget2, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+
+	new Handle:kv = CreateKeyValues("data");
+	ShowVGUIPanel(client, "specgui", kv, true);
+	CloseHandle(kv);
+
+	RequestFrame(Frame_ShowSpecGUI, GetClientUserId(client));
+	CreateTimer(0.15, Timer_SpecTarget2, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public void Frame_ShowSpecGUI(any userid)
+{
+	new client = GetClientOfUserId(userid);
+	if (client > 0 && IsClientInGame(client) && !IsFakeClient(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 0)
+	{
+		new Handle:kv = CreateKeyValues("data");
+		ShowVGUIPanel(client, "specgui", kv, true);
+		CloseHandle(kv);
+	}
 }
 
 /* Timer_SpecTarget2 */
@@ -6292,10 +6344,15 @@ SpecTarget(client, target)
 public Action:Timer_SpecTarget2(Handle:timer, any:userid)
 {
 	new client = GetClientOfUserId(userid);
-	if (client > 0 && IsClientInGame(client))
+	if (client > 0 && IsClientInGame(client) && !IsPlayerAlive(client) && GetClientTeam(client) > 0)
 	{
 		FakeClientCommand(client, "spec_mode 1");
+
+		new Handle:kv = CreateKeyValues("data");
+		ShowVGUIPanel(client, "specgui", kv, true);
+		CloseHandle(kv);
 	}
+	return Plugin_Stop;
 }
 
 /* GetLastTarget */
@@ -6505,6 +6562,14 @@ stock ApplyWarmupSettings(bool:restart)
     g_match = false;
     g_t_knife = false;
     g_t_had_knife = false;
+    round_end = false;
+    g_bRoundFreezeEnded = false;
+    for (new i = 1; i <= MaxClients; i++)
+    {
+        g_bAwaitingWarmupClass[i] = false;
+        g_bJoinedMidRound[i] = false;
+        g_bSpawnedThisRound[i] = false;
+    }
     RemoveAllSpawnProtection();
 
     g_first_half = true;
@@ -6688,7 +6753,12 @@ public Native_SetPlayerSpawnedThisRound(Handle:plugin, numParams)
     new client = GetNativeCell(1);
     if (client > 0 && client <= MaxClients)
     {
-        g_bSpawnedThisRound[client] = bool:GetNativeCell(2);
+        new bool:spawned = bool:GetNativeCell(2);
+        g_bSpawnedThisRound[client] = spawned;
+        if (spawned)
+        {
+            g_bJoinedMidRound[client] = false;
+        }
         return 1;
     }
     return 0;
@@ -7197,6 +7267,7 @@ StartSecondHalf()
 	{
 		if (GetConVarBool(g_h_half_auto_live) && !GetConVarBool(g_h_auto_swap))
 		{
+			if (g_half_auto_timer != INVALID_HANDLE) KillTimer(g_half_auto_timer);
 			g_half_auto_timer = CreateTimer(10.0, Timer_AutoLiveOn3, _, TIMER_FLAG_NO_MAPCHANGE);
 		}
 		UpdateStatus();
@@ -7207,6 +7278,11 @@ StartSecondHalf()
 
 public Action:Timer_FireLO3Forward(Handle:timer)
 {
+	g_h_lo3_forward_timer = INVALID_HANDLE;
+	if (!IsActive(0, true) || !g_match)
+	{
+		return Plugin_Stop;
+	}
 	SyncScoreboard();
 	CallForwardSafe(g_f_on_lo3);
 	return Plugin_Stop;
@@ -7216,12 +7292,18 @@ public Action:Timer_FireLO3Forward(Handle:timer)
 
 public Action:Timer_RestoreAllScores(Handle:timer)
 {
+	g_h_restore_scores_timer = INVALID_HANDLE;
+	if (!IsActive(0, true) || !g_match)
+	{
+		return Plugin_Stop;
+	}
 	g_live = true;
 	g_bRoundFreezeEnded = false;
 	round_end = false;
 	for (new i = 1; i <= MaxClients; i++)
 	{
-		g_bSpawnedThisRound[i] = false;
+		g_bSpawnedThisRound[i] = (IsClientInGame(i) && IsPlayerAlive(i));
+		g_bJoinedMidRound[i] = false;
 	}
 	RemoveAllSpawnProtection();
 
@@ -7231,6 +7313,16 @@ public Action:Timer_RestoreAllScores(Handle:timer)
 		SyncScoreboard();
 		g_should_restore_player_scores = false;
 	}
+
+	if (g_match && !g_t_knife)
+	{
+		g_t_money = true;
+		if (!g_bRound1MoneyShown)
+		{
+			g_bRound1MoneyShown = true;
+			PrintAllTeamsMoney();
+		}
+	}
 	return Plugin_Stop;
 }
 
@@ -7239,7 +7331,7 @@ public Action:Timer_RestoreAllScores(Handle:timer)
 public Action:Timer_AutoLiveOn3(Handle:timer)
 {
     g_half_auto_timer = INVALID_HANDLE;
-    if (!IsActive(0, true)) return Plugin_Stop;
+    if (!IsActive(0, true) || !g_match) return Plugin_Stop;
     SetAllCancelled(false);
     ReadySystem(false);
     LiveOn3(true);
@@ -7250,7 +7342,7 @@ public Action:Timer_AutoLiveOn3(Handle:timer)
 
 public Action:Timer_HalfWaitChosen(Handle:timer)
 {
-	if (!IsActive(0, true))
+	if (!IsActive(0, true) || !g_match || g_live)
 	{
 		g_h_half_wait_timer = INVALID_HANDLE;
 		return Plugin_Stop;
