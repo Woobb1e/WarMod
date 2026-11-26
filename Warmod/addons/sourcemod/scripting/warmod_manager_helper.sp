@@ -9,8 +9,12 @@
 #pragma newdecls required
 
 native bool Warmod_IsCaptain(int client);
+native void Warmod_SetPlayerSpawnedThisRound(int client, bool spawned);
+native bool Warmod_Ask_HasOpenPrompt(int client);
+native bool Warmod_IsMatchLive();
+native bool Warmod_IsHalfTime();
 
-#define PLUGIN_VERSION "1.6.6"
+#define PLUGIN_VERSION "1.6.10"
 
 #define PREFIX "{lightgreen}[{default}LN{lightgreen}]{white}"
 
@@ -39,6 +43,7 @@ bool    g_bSpectatorRoutePending[MAXPLAYERS + 1];
 bool    g_bWaitingForClass[MAXPLAYERS + 1];
 bool    g_bAutoAssignPending[MAXPLAYERS + 1];
 bool    g_bClassMenuOpen[MAXPLAYERS + 1];
+bool    g_bSkipClassMenuOnce[MAXPLAYERS + 1];
 bool    g_bCaptainPhaseLateJoin[MAXPLAYERS + 1];
 bool    g_bCaptainSpectatorMovePending[MAXPLAYERS + 1];
 bool    g_bLateJoinSpawnBlocked[MAXPLAYERS + 1];
@@ -46,6 +51,7 @@ bool    g_bPlayerDiedThisRound[MAXPLAYERS + 1];
 bool    g_bPlayerSpawnedThisRound[MAXPLAYERS + 1];
 bool    g_bSwapSeen;
 float   g_flRoundStartTime;
+bool    g_bRoundEnded;
 bool    g_bBombPlanted;
 bool    g_bHasPlayerEquip;
 bool    g_bIsCustomAimMap;
@@ -58,7 +64,12 @@ Handle  g_fOnHalftimeSwap;
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
 	CreateNative("Warmod_ShowClassMenu", Native_ShowClassMenu);
+	CreateNative("Warmod_Helper_SuppressClassMenu", Native_SuppressClassMenu);
 	MarkNativeAsOptional("Warmod_IsCaptain");
+	MarkNativeAsOptional("Warmod_SetPlayerSpawnedThisRound");
+	MarkNativeAsOptional("Warmod_Ask_HasOpenPrompt");
+	MarkNativeAsOptional("Warmod_IsMatchLive");
+	MarkNativeAsOptional("Warmod_IsHalfTime");
 	g_fOnHalftimeSwap = CreateGlobalForward("Warmod_Helper_OnHalftimeSwap", ET_Ignore);
 	RegPluginLibrary("warmod_manager_helper");
 	return APLRes_Success;
@@ -110,11 +121,13 @@ public void OnMapStart()
 		g_bSpectatorRoutePending[i] = false;
 		g_bAutoAssignPending[i] = false;
 		g_bClassMenuOpen[i] = false;
+		g_bSkipClassMenuOnce[i] = false;
 		g_bPlayerDiedThisRound[i] = false;
 		g_bPlayerSpawnedThisRound[i] = false;
 	}
 	g_bSwapSeen = false;
 	g_flRoundStartTime = 0.0;
+	g_bRoundEnded = false;
 	g_bBombPlanted = false;
 
 	g_bHasPlayerEquip = (FindEntityByClassname(-1, "game_player_equip") != -1);
@@ -147,6 +160,7 @@ public void OnClientDisconnect(int client)
 		g_bSpectatorRoutePending[client] = false;
 		g_bAutoAssignPending[client] = false;
 		g_bClassMenuOpen[client] = false;
+		g_bSkipClassMenuOnce[client] = false;
 		g_bCaptainPhaseLateJoin[client] = false;
 		g_bCaptainSpectatorMovePending[client] = false;
 		g_bLateJoinSpawnBlocked[client] = false;
@@ -169,6 +183,7 @@ public void OnClientPutInServer(int client)
 		g_bSpectatorRoutePending[client] = false;
 		g_bAutoAssignPending[client] = false;
 		g_bClassMenuOpen[client] = false;
+		g_bSkipClassMenuOnce[client] = false;
 		g_bCaptainPhaseLateJoin[client] = false;
 		g_bCaptainSpectatorMovePending[client] = false;
 		g_iPendingClass[client] = 0;
@@ -324,6 +339,11 @@ void CheckAndDraftSpectators()
 	{
 		if (IsClientInGame(i) && !IsFakeClient(i) && !IsClientSourceTV(i) && GetClientTeam(i) == CS_TEAM_SPECTATOR)
 		{
+			if (GetFeatureStatus(FeatureType_Native, "Warmod_Ask_HasOpenPrompt") == FeatureStatus_Available && Warmod_Ask_HasOpenPrompt(i))
+			{
+				continue;
+			}
+
 			AssignPlayerToTeamAndOpenClass(i, neededTeam);
 
 			CreateTimer(0.5, Timer_RecheckDraft, _, TIMER_FLAG_NO_MAPCHANGE);
@@ -375,6 +395,45 @@ void AssignPlayerToTeamAndOpenClass(int client, int team)
 	CreateTimer(4.0, Timer_DraftClassSelectionTimeout, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 }
 
+void RespawnLivePlayerWithWeapons(int client)
+{
+	g_iPendingClass[client] = 0;
+	g_bPlayerSpawnedThisRound[client] = true;
+	if (GetFeatureStatus(FeatureType_Native, "Warmod_SetPlayerSpawnedThisRound") == FeatureStatus_Available)
+	{
+		Warmod_SetPlayerSpawnedThisRound(client, true);
+	}
+	CS_RespawnPlayer(client);
+	CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+void HandleLiveClassSelection(int client, int team, int classId)
+{
+	if (g_flRoundStartTime > 0.0 || g_bRoundEnded || g_bPlayerDiedThisRound[client])
+	{
+		if (g_flRoundStartTime > 0.0 && !g_bRoundEnded && !g_bPlayerDiedThisRound[client])
+		{
+			int aliveInTeam = GetRealTeamAliveCount(team);
+			int totalInTeam = GetRealTeamCount(team);
+			int enemyTeam = (team == CS_TEAM_T) ? CS_TEAM_CT : CS_TEAM_T;
+			int aliveInEnemy = GetRealTeamAliveCount(enemyTeam);
+
+			if (aliveInTeam == 0 && (totalInTeam <= 1 || aliveInEnemy <= 1))
+			{
+				g_iPendingClass[client] = classId;
+				CS_TerminateRound(1.0, CSRoundEnd_Draw);
+				return;
+			}
+		}
+
+		g_iPendingClass[client] = classId;
+		RequestFrame(Frame_SpectateTeammates, GetClientUserId(client));
+		return;
+	}
+
+	RespawnLivePlayerWithWeapons(client);
+}
+
 public Action Timer_DraftClassSelectionTimeout(Handle timer, any userid)
 {
 	int client = GetClientOfUserId(view_as<int>(userid));
@@ -402,26 +461,9 @@ public Action Timer_DraftClassSelectionTimeout(Handle timer, any userid)
 			return Plugin_Stop;
 		}
 
-		if (g_bMatchLive && g_flRoundStartTime > 0.0)
+		if (g_bLive || g_bMatchLive)
 		{
-			int aliveInTeam = GetRealTeamAliveCount(team);
-			int totalInTeam = GetRealTeamCount(team);
-			int enemyTeam = (team == CS_TEAM_T) ? CS_TEAM_CT : CS_TEAM_T;
-			int aliveInEnemy = GetRealTeamAliveCount(enemyTeam);
-
-			if (aliveInTeam == 0 && (totalInTeam <= 1 || aliveInEnemy <= 1))
-			{
-				g_iPendingClass[client] = classId;
-				CS_TerminateRound(1.0, CSRoundEnd_Draw);
-				return Plugin_Stop;
-			}
-		}
-		else if (g_bMatchLive && g_flRoundStartTime == 0.0)
-		{
-			g_iPendingClass[client] = 0;
-			g_bPlayerSpawnedThisRound[client] = true;
-			CS_RespawnPlayer(client);
-			CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+			HandleLiveClassSelection(client, team, classId);
 			return Plugin_Stop;
 		}
 	}
@@ -503,6 +545,7 @@ public void OnLiveOn3()
 	g_bLive = true;
 	g_bMatchLive = true;
 	g_flRoundStartTime = 0.0;
+	g_bRoundEnded = false;
 	ClearAllWaiting();
 	for (int i = 1; i <= MaxClients; i++)
 	{
@@ -528,6 +571,7 @@ public void Warmod_OnLiveStarting()
 	g_bLive = true;
 	g_bMatchLive = true;
 	g_flRoundStartTime = 0.0;
+	g_bRoundEnded = false;
 	ClearAllWaiting();
 	for (int i = 1; i <= MaxClients; i++)
 	{
@@ -578,6 +622,7 @@ public void Warmod_OnMatchCancelled()
 void ClearLateJoinRespawnState()
 {
 	g_flRoundStartTime = 0.0;
+	g_bRoundEnded = false;
 
 	for (int client = 1; client <= MaxClients; client++)
 	{
@@ -607,6 +652,10 @@ void ClearAllWaiting()
 	for (int i = 1; i <= MaxClients; i++)
 	{
 		g_bWaitingForClass[i] = false;
+		g_bAutoAssignPending[i] = false;
+		g_bClassMenuOpen[i] = false;
+		g_bSkipClassMenuOnce[i] = false;
+		g_bPlayerDiedThisRound[i] = false;
 	}
 }
 
@@ -682,6 +731,15 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 		KeyValues kvSpec = new KeyValues("data");
 		ShowVGUIPanel(client, "specgui", kvSpec, true);
 		delete kvSpec;
+		return;
+	}
+
+	if (new_team > 1 && g_bSkipClassMenuOnce[client])
+	{
+		g_bSkipClassMenuOnce[client] = false;
+		g_bWaitingForClass[client] = false;
+		g_bClassMenuOpen[client] = false;
+		g_bAutoAssignPending[client] = false;
 		return;
 	}
 
@@ -795,7 +853,6 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 		ShowVGUIPanel(client, "specgui", kvClose, false);
 		ShowVGUIPanel(client, "specmenu", kvClose, false);
 		ShowVGUIPanel(client, "overview", kvClose, false);
-		ClientCommand(client, "spec_mode 0");
 	}
 	delete kvClose;
 
@@ -899,6 +956,7 @@ public Action Timer_EnsureDefaultWeapons(Handle timer, any userid)
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
 	g_flRoundStartTime = 0.0;
+	g_bRoundEnded = false;
 	g_bBombPlanted = false;
 	for (int client = 1; client <= MaxClients; client++)
 	{
@@ -912,18 +970,30 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 
 public Action Timer_RespawnPendingClassPlayers(Handle timer)
 {
-	if (g_flRoundStartTime > 0.0 || IsCaptainSetupActive())
+	bool isWarmup = (!g_bLive && !g_bMatchLive && !IsCaptainSetupActive());
+	if (g_bRoundEnded || IsCaptainSetupActive() || (!isWarmup && g_flRoundStartTime > 0.0))
 	{
 		return Plugin_Stop;
 	}
 
 	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientInGame(i) && !IsFakeClient(i))
+		if (IsClientInGame(i) && !IsClientSourceTV(i))
 		{
+			bool isBot = IsFakeClient(i);
+			if (!isWarmup && isBot)
+			{
+				continue;
+			}
+
 			int team = GetClientTeam(i);
 			if (team == CS_TEAM_T || team == CS_TEAM_CT)
 			{
+				if (isWarmup && !isBot && (g_bWaitingForClass[i] || (HasEntProp(i, Prop_Send, "m_iClass") && GetEntProp(i, Prop_Send, "m_iClass") == 0)))
+				{
+					continue;
+				}
+
 				if (g_iPendingClass[i] > 0)
 				{
 					SetChosenClassAndFinalize(i, g_iPendingClass[i]);
@@ -946,9 +1016,7 @@ public Action Timer_RespawnPendingClassPlayers(Handle timer)
 					{
 						SetEntProp(i, Prop_Send, "m_iObserverMode", 0);
 					}
-					g_bPlayerSpawnedThisRound[i] = true;
-					CS_RespawnPlayer(i);
-					CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(i), TIMER_FLAG_NO_MAPCHANGE);
+					RespawnLivePlayerWithWeapons(i);
 				}
 			}
 			else
@@ -962,12 +1030,14 @@ public Action Timer_RespawnPendingClassPlayers(Handle timer)
 
 public void Event_RoundFreezeEnd(Event event, const char[] name, bool dontBroadcast)
 {
+	g_bRoundEnded = false;
 	g_flRoundStartTime = GetGameTime();
 }
 
 public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 {
 	g_flRoundStartTime = 0.0;
+	g_bRoundEnded = true;
 	g_bBombPlanted = false;
 }
 
@@ -1010,7 +1080,6 @@ void SetChosenClassAndFinalize(int client, int classId)
 		ShowVGUIPanel(client, "specgui", kvClose, false);
 		ShowVGUIPanel(client, "specmenu", kvClose, false);
 		ShowVGUIPanel(client, "overview", kvClose, false);
-		ClientCommand(client, "spec_mode 0");
 	}
 	delete kvClose;
 }
@@ -1067,6 +1136,9 @@ void SetClientSpectateTeammates(int client)
 		}
 		FakeClientCommand(client, "spec_mode 1");
 		FakeClientCommand(client, "spec_player %d", target);
+		KeyValues kvSpec = new KeyValues("data");
+		ShowVGUIPanel(client, "specgui", kvSpec, true);
+		delete kvSpec;
 	}
 }
 
@@ -1167,12 +1239,9 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 					CreateTimer(0.1, Timer_RespawnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 					return Plugin_Handled;
 				}
-				else if (g_flRoundStartTime == 0.0)
+				else if (g_flRoundStartTime == 0.0 && !g_bRoundEnded && !g_bPlayerDiedThisRound[client])
 				{
-					g_iPendingClass[client] = 0;
-					g_bPlayerSpawnedThisRound[client] = true;
-					CS_RespawnPlayer(client);
-					CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+					RespawnLivePlayerWithWeapons(client);
 					return Plugin_Handled;
 				}
 			}
@@ -1297,12 +1366,9 @@ public Action Listener_JoinTeam(int client, const char[] command, int argc)
 				CreateTimer(0.1, Timer_RespawnClassChosen, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 				return Plugin_Handled;
 			}
-			else if (g_flRoundStartTime == 0.0)
+			else if (g_flRoundStartTime == 0.0 && !g_bRoundEnded && !g_bPlayerDiedThisRound[client])
 			{
-				g_iPendingClass[client] = 0;
-				g_bPlayerSpawnedThisRound[client] = true;
-				CS_RespawnPlayer(client);
-				CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+				RespawnLivePlayerWithWeapons(client);
 				return Plugin_Handled;
 			}
 		}
@@ -1424,32 +1490,8 @@ public Action Listener_JoinClass(int client, const char[] command, int argc)
 		SetChosenClassAndFinalize(client, classId);
 		g_bWaitingForClass[client] = false;
 
-		if (g_flRoundStartTime > 0.0)
-		{
-			int aliveInTeam = GetRealTeamAliveCount(team);
-			int totalInTeam = GetRealTeamCount(team);
-			int enemyTeam = (team == CS_TEAM_T) ? CS_TEAM_CT : CS_TEAM_T;
-			int aliveInEnemy = GetRealTeamAliveCount(enemyTeam);
-
-			if (aliveInTeam == 0 && (totalInTeam <= 1 || aliveInEnemy <= 1))
-			{
-				g_iPendingClass[client] = classId;
-				CS_TerminateRound(1.0, CSRoundEnd_Draw);
-				return Plugin_Handled;
-			}
-
-			g_iPendingClass[client] = classId;
-			RequestFrame(Frame_SpectateTeammates, GetClientUserId(client));
-			return Plugin_Handled;
-		}
-		else
-		{
-			g_iPendingClass[client] = 0;
-			g_bPlayerSpawnedThisRound[client] = true;
-			CS_RespawnPlayer(client);
-			CreateTimer(0.1, Timer_EnsureDefaultWeapons, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
-			return Plugin_Handled;
-		}
+		HandleLiveClassSelection(client, team, classId);
+		return Plugin_Handled;
 	}
 
 	if (g_bWaitingForClass[client])
@@ -1493,6 +1535,15 @@ public Action Timer_RespawnClassChosen(Handle timer, int userid)
 {
 	int client = GetClientOfUserId(userid);
 
+	if ((g_bLive || g_bMatchLive)
+		&& GetFeatureStatus(FeatureType_Native, "Warmod_IsMatchLive") == FeatureStatus_Available
+		&& GetFeatureStatus(FeatureType_Native, "Warmod_IsHalfTime") == FeatureStatus_Available
+		&& !Warmod_IsMatchLive() && !Warmod_IsHalfTime())
+	{
+		g_bLive = false;
+		g_bMatchLive = false;
+	}
+
 	int capStatus = (g_cvCapStatus != null) ? g_cvCapStatus.IntValue : 0;
 	if (client <= 0 || !IsClientInGame(client) || g_bLive || g_bMatchLive || capStatus != 0
 		|| GetClientTeam(client) <= 1 || IsPlayerAlive(client))
@@ -1528,7 +1579,6 @@ public Action Timer_RespawnClassChosen(Handle timer, int userid)
 	ShowVGUIPanel(client, "specmenu", kvClose, false);
 	ShowVGUIPanel(client, "overview", kvClose, false);
 	delete kvClose;
-	ClientCommand(client, "spec_mode 0");
 	CS_RespawnPlayer(client);
 	CreateTimer(0.1, Timer_EnsureDefaultWeapons, userid, TIMER_FLAG_NO_MAPCHANGE);
 
@@ -1603,6 +1653,20 @@ public int Native_ShowClassMenu(Handle plugin, int numParams)
 	if (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client))
 	{
 		DisplayClassMenuSafe(client);
+	}
+	return 0;
+}
+
+public int Native_SuppressClassMenu(Handle plugin, int numParams)
+{
+	int client = GetNativeCell(1);
+	if (client > 0 && client <= MaxClients)
+	{
+		g_bSkipClassMenuOnce[client] = true;
+		g_bWaitingForClass[client] = false;
+		g_bClassMenuOpen[client] = false;
+		g_bAutoAssignPending[client] = false;
+		g_iPendingClass[client] = 0;
 	}
 	return 0;
 }
