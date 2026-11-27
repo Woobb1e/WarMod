@@ -1,0 +1,17 @@
+"Phrases"
+{
+	"ChatMessage_IsAFK"
+	{
+		"#format"	"{1:N}"
+		"en"		"{white}Player {lightgreen}{1}{white} is idle ({red}AFK{white})"
+	}
+	"ChatMessage_AFKContinue"
+	{
+		"#format"	"{1:N}"
+		"en"		"{white}Player {lightgreen}{1}{white} has {lightgreen}continued playing{white}!"
+	}
+	"KickReason_AFKSystem"
+	{
+		"en"		"You have been kicked by AFK system!"
+	}
+}
