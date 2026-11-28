@@ -1,544 +1,576 @@
 #pragma semicolon 1
-#pragma newdecls required
 
 #include <sourcemod>
+#include <admin>
+#include <morecolors>
 #include <clientmod>
-#include <clientmod/multicolors>
-#include <warmod>
 
-public Plugin myinfo = 
-{
-	name = "WarMod Manager Advert",
-	author = "insta: @kam.mouh",
-	description = "Advertisements for WarMod (Warmup & Live)",
-	version = "1.2",
-	url = "https://github.com/kam19m"
+#define PL_VERSION      "1.0-warmod"
+#define CVAR_DISABLED   "OFF"
+#define CVAR_ENABLED    "ON"
+
+#define AD_WARMUP       0
+#define AD_MATCH_LIVE   1
+
+#include "advertisements/triggers.sp"
+
+public Plugin myinfo = {
+    name        = "Advertisements (WarMod + ClientMod)",
+    author      = "Tsunami, Otstrel.ru Team,@kam.mouh",
+    description = "Display advertisements for ClientMod during warmup and live match",
+    version     = PL_VERSION,
+    url         = "http://www.tsunami-productions.nl, http://otstrel.ru"
 };
 
-ConVar g_cvEnable;
-ConVar g_cvInterval;
-ConVar g_cvCaptainStatus;
+native bool Warmod_IsMatchLive();
 
-Handle g_hTimer = null;
-Handle g_hPrintTimer = null;
-
-ArrayList g_alAdsWarmup;
-ArrayList g_alAdsMatch;
-ArrayList g_alPrintQueue;
-
-int g_iCurrentAdWarmup = 0;
-int g_iCurrentAdMatch = 0;
-
-bool g_bIsMatchLive = false;
-bool g_bCaptainFightActive = false;
-float g_fCurrentInterval = 0.0;
-
-public void OnPluginStart()
+public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
-	g_cvEnable = CreateConVar("wm_advert_enable", "1", "Enable/Disable the advertisement plugin (1/0)", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvInterval = CreateConVar("wm_advert_interval", "120.0", "Amount of seconds between advertisements", FCVAR_NONE, true, 1.0);
-
-	AutoExecConfig(true, "warmod_manager_advert");
-
-	g_cvEnable.AddChangeHook(OnConVarChanged);
-	g_cvInterval.AddChangeHook(OnConVarChanged);
-	
-	ConVar cvStatus = FindConVar("wm_status");
-	if (cvStatus != null)
-	{
-		cvStatus.AddChangeHook(OnWMStatusChanged);
-	}
-
-	g_cvCaptainStatus = FindConVar("wm_captain_status");
-	if (g_cvCaptainStatus != null)
-	{
-		g_cvCaptainStatus.AddChangeHook(OnCaptainStatusChanged);
-	}
-	
-	g_alAdsWarmup = new ArrayList(ByteCountToCells(1024));
-	g_alAdsMatch = new ArrayList(ByteCountToCells(1024));
-	g_alPrintQueue = new ArrayList(ByteCountToCells(256));
-	
-	RegAdminCmd("sm_reloadads", Command_ReloadAds, ADMFLAG_CONFIG, "Reload WarMod Advertisements");
-	RegAdminCmd("sm_testad", Command_TestAd, ADMFLAG_CONFIG, "Immediately print the next advertisement (for testing)");
-	
-	CheckMatchLiveStatus();
-	CheckCaptainFightStatus();
-	LoadAds();
-	StartTimer();
+    MarkNativeAsOptional("Warmod_IsMatchLive");
+    return APLRes_Success;
 }
 
-public void OnPluginEnd()
-{
-	if (g_hTimer != null)
-	{
-		KillTimer(g_hTimer);
-		g_hTimer = null;
-	}
-	if (g_hPrintTimer != null)
-	{
-		KillTimer(g_hPrintTimer);
-		g_hPrintTimer = null;
-	}
-	delete g_alAdsWarmup;
-	delete g_alAdsMatch;
-	delete g_alPrintQueue;
+new g_iTickrate;
+new Handle:g_hAdvertisements[2];
+new Handle:g_hCenterAd[MAXPLAYERS + 1];
+new Handle:g_hTimer = INVALID_HANDLE;
+
+new Handle:g_hCvarIntervalWarmup = INVALID_HANDLE;
+new Handle:g_hCvarIntervalMatchLive = INVALID_HANDLE;
+
+new bool:g_bMatchLive = false;
+new bool:g_bAdmins;
+new bool:g_bFlags;
+new AdminFlag:g_fFlagList[AdminFlags_TOTAL];
+
+static g_iTColors[13][3] = {
+    {255, 255, 255}, {255, 0, 0}, {0, 255, 0}, {0, 0, 255},
+    {255, 255, 0}, {255, 0, 255}, {0, 255, 255}, {255, 128, 0},
+    {255, 0, 128}, {128, 255, 0}, {0, 255, 128}, {128, 0, 255},
+    {0, 128, 255}
+};
+
+static String:g_sTColors[13][12] = {
+    "{WHITE}", "{RED}", "{GREEN}", "{BLUE}",
+    "{YELLOW}", "{PURPLE}", "{CYAN}", "{ORANGE}",
+    "{PINK}", "{OLIVE}", "{LIME}", "{VIOLET}",
+    "{LIGHTBLUE}"
+};
+
+new g_iShowCountMax[2];
+
+public OnPluginStart() {
+    g_iTickrate = GetTickInterval() ? RoundFloat(1.0 / GetTickInterval()) : 0;
+
+    CreateConVar("sm_advertisements_version", PL_VERSION, 
+        "Display advertisements", FCVAR_SPONLY|FCVAR_REPLICATED|FCVAR_NOTIFY);
+
+    g_hCvarIntervalWarmup = CreateConVar("sm_advert_interval_warmup", "90.0", 
+        "Amount of seconds between advertisements during warmup.", _, true, 1.0);
+    g_hCvarIntervalMatchLive = CreateConVar("sm_advert_interval_match_live", "120.0", 
+        "Amount of seconds between advertisements during live match.", _, true, 1.0);
+
+    HookConVarChange(g_hCvarIntervalWarmup, ConVarChange_Interval);
+    HookConVarChange(g_hCvarIntervalMatchLive, ConVarChange_Interval);
+
+    RegServerCmd("sm_advertisements_reload", Command_ReloadAds, "Reload the advertisements");
+
+    initTriggers();
+
+    AutoExecConfig(true, "warmod_advert");
 }
 
-public void OnMapStart()
-{
-	CheckMatchLiveStatus();
-	CheckCaptainFightStatus();
-	LoadAds();
-	StartTimer();
+public OnMapStart() {
+    g_TotalRounds = 0;
 }
 
-public void OnAllPluginsLoaded()
-{
-	if (g_cvCaptainStatus == null)
-	{
-		g_cvCaptainStatus = FindConVar("wm_captain_status");
-		if (g_cvCaptainStatus != null)
-		{
-			g_cvCaptainStatus.AddChangeHook(OnCaptainStatusChanged);
-		}
-	}
-
-	CheckCaptainFightStatus();
+public OnConfigsExecuted() {
+    ParseAds();
+    g_bMatchLive = IsMatchLive();
+    RestartAdTimer();
 }
 
-public void OnMapEnd()
-{
-	if (g_hTimer != null)
-	{
-		KillTimer(g_hTimer);
-		g_hTimer = null;
-	}
-	if (g_hPrintTimer != null)
-	{
-		KillTimer(g_hPrintTimer);
-		g_hPrintTimer = null;
-	}
-	g_fCurrentInterval = 0.0;
-	g_alPrintQueue.Clear();
+public OnMapEnd() {
+    if (g_hTimer != INVALID_HANDLE) {
+        KillTimer(g_hTimer);
+        g_hTimer = INVALID_HANDLE;
+    }
+
+    for (new i = 1; i <= MaxClients; i++) {
+        g_hCenterAd[i] = INVALID_HANDLE;
+    }
 }
 
-public void OnConfigsExecuted()
-{
-	CheckMatchLiveStatus();
-	CheckCaptainFightStatus();
-	LoadAds();
-	StartTimer();
+public OnClientDisconnect(client) {
+    if (client >= 1 && client <= MaxClients && g_hCenterAd[client] != INVALID_HANDLE) {
+        KillTimer(g_hCenterAd[client]);
+        g_hCenterAd[client] = INVALID_HANDLE;
+    }
 }
 
-public void OnConVarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
-{
-	StartTimer();
+public ConVarChange_Interval(Handle:convar, const String:oldValue[], const String:newValue[]) {
+    RestartAdTimer();
 }
 
-public void OnWMStatusChanged(ConVar convar, const char[] oldValue, const char[] newValue)
-{
-	int status = StringToInt(newValue);
-	bool wasLive = g_bIsMatchLive;
-	g_bIsMatchLive = (status == 5 || status == 8 || status >= 11);
-	if (g_bIsMatchLive && !wasLive)
-	{
-		g_iCurrentAdMatch = 0;
-	}
-	else if (!g_bIsMatchLive && wasLive)
-	{
-		g_iCurrentAdWarmup = 0;
-	}
+bool:IsMatchLive() {
+    if (GetFeatureStatus(FeatureType_Native, "Warmod_IsMatchLive") == FeatureStatus_Available) {
+        return Warmod_IsMatchLive();
+    }
+    return g_bMatchLive;
 }
 
-public void OnCaptainStatusChanged(ConVar convar, const char[] oldValue, const char[] newValue)
-{
-	SetCaptainFightStatus(StringToInt(newValue));
+// WarMod state forwards
+public void OnLiveOn3() {
+    g_bMatchLive = true;
+    RestartAdTimer();
 }
 
-void CheckCaptainFightStatus()
-{
-	if (g_cvCaptainStatus == null)
-	{
-		g_cvCaptainStatus = FindConVar("wm_captain_status");
-	}
-
-	if (g_cvCaptainStatus != null)
-	{
-		SetCaptainFightStatus(g_cvCaptainStatus.IntValue);
-	}
+public void Warmod_OnWarmup() {
+    g_bMatchLive = false;
+    RestartAdTimer();
 }
 
-void SetCaptainFightStatus(int status)
-{
-	bool wasCaptainFightActive = g_bCaptainFightActive;
-	g_bCaptainFightActive = (status == 2 || status == 3);
-
-	if (g_bCaptainFightActive && !wasCaptainFightActive)
-	{
-		g_alPrintQueue.Clear();
-		if (g_hPrintTimer != null)
-		{
-			KillTimer(g_hPrintTimer);
-			g_hPrintTimer = null;
-		}
-	}
+public void Warmod_OnLaunchWarmup() {
+    g_bMatchLive = false;
+    RestartAdTimer();
 }
 
-void CheckMatchLiveStatus()
-{
-	ConVar cvStatus = FindConVar("wm_status");
-	if (cvStatus != null)
-	{
-		int status = cvStatus.IntValue;
-		g_bIsMatchLive = (status == 5 || status == 8 || status >= 11);
-	}
-	else
-	{
-		g_bIsMatchLive = false;
-	}
+public void OnResetMatch() {
+    g_bMatchLive = false;
+    RestartAdTimer();
 }
 
-public Action Command_TestAd(int client, int args)
-{
-	if (!g_cvEnable.BoolValue)
-	{
-		ReplyToCommand(client, "[WarMod] Advertisements are disabled via wm_advert_enable 0.");
-		return Plugin_Handled;
-	}
-	
-	int countWarmup = g_alAdsWarmup.Length;
-	int countMatch = g_alAdsMatch.Length;
-	int activeCount = g_bIsMatchLive ? countMatch : countWarmup;
-	
-	if (activeCount == 0 && countWarmup == 0 && countMatch == 0)
-	{
-		ReplyToCommand(client, "[WarMod] No advertisements loaded! Check configs/warmod_manager/advert_*.txt.");
-		return Plugin_Handled;
-	}
-	
-	PrintNextAdvert();
-	ReplyToCommand(client, "[WarMod] Triggered advertisement (state: %s, warmup ads: %d, match ads: %d).",
-		g_bIsMatchLive ? "Live" : "Warmup", countWarmup, countMatch);
-	return Plugin_Handled;
+public void OnEndMatch() {
+    g_bMatchLive = false;
+    RestartAdTimer();
 }
 
-public Action Command_ReloadAds(int client, int args)
-{
-	g_fCurrentInterval = 0.0;
-	LoadAds();
-	StartTimer();
-	if (client > 0)
-	{
-		ReplyToCommand(client, "[WarMod] Advertisements reloaded (warmup: %d, match: %d).", g_alAdsWarmup.Length, g_alAdsMatch.Length);
-	}
-	else
-	{
-		PrintToServer("[WarMod] Advertisements reloaded (warmup: %d, match: %d).", g_alAdsWarmup.Length, g_alAdsMatch.Length);
-	}
-	return Plugin_Handled;
+public void Warmod_OnMatchCancelled() {
+    g_bMatchLive = false;
+    RestartAdTimer();
 }
 
-void LoadAds()
-{
-	g_alAdsWarmup.Clear();
-	g_alAdsMatch.Clear();
-	g_alPrintQueue.Clear();
-	
-	if (g_hPrintTimer != null)
-	{
-		KillTimer(g_hPrintTimer);
-		g_hPrintTimer = null;
-	}
-	
-	g_iCurrentAdWarmup = 0;
-	g_iCurrentAdMatch = 0;
-	
-	char szPathWarmup[PLATFORM_MAX_PATH];
-	char szPathMatch[PLATFORM_MAX_PATH];
-	
-	BuildPath(Path_SM, szPathWarmup, sizeof(szPathWarmup), "configs/warmod_manager/advert_warmup.txt");
-	BuildPath(Path_SM, szPathMatch, sizeof(szPathMatch), "configs/warmod_manager/advert_match.txt");
-	
-	LoadAdFile(szPathWarmup, g_alAdsWarmup);
-	LoadAdFile(szPathMatch, g_alAdsMatch);
-	
-	PrintToServer("[WarMod] Advertisements loaded (warmup: %d, match: %d).", g_alAdsWarmup.Length, g_alAdsMatch.Length);
+public void OnHalfTime() {
+    g_bMatchLive = false;
+    RestartAdTimer();
 }
 
-void LoadAdFile(const char[] path, ArrayList list)
-{
-	if (!FileExists(path))
-	{
-		LogError("[WarMod] Advertisement file not found: %s", path);
-		return;
-	}
-	
-	KeyValues kv = new KeyValues("Advertisements");
-	kv.SetEscapeSequences(true);
-	
-	if (!FileToKeyValues(kv, path) && !kv.ImportFromFile(path))
-	{
-		LogError("[WarMod] Failed to parse advertisement file: %s", path);
-		delete kv;
-		return;
-	}
-	
-	char szSection[64];
-	kv.GetSectionName(szSection, sizeof(szSection));
-	if (!StrEqual(szSection, "Advertisements", false))
-	{
-		kv.JumpToKey("Advertisements");
-	}
-	
-	if (kv.GotoFirstSubKey())
-	{
-		do
-		{
-			char szText[1024];
-			kv.GetString("text", szText, sizeof(szText));
-			if (szText[0] == '\0')
-			{
-				kv.GetString("message", szText, sizeof(szText));
-			}
-			
-			if (szText[0] != '\0')
-			{
-				ReplaceString(szText, sizeof(szText), "\r", "");
-				ReplaceString(szText, sizeof(szText), "\\n", "\n");
-				list.PushString(szText);
-			}
-		} while (kv.GotoNextKey());
-	}
-	
-	delete kv;
+Float:GetCurrentInterval() {
+    if (IsMatchLive()) {
+        return GetConVarFloat(g_hCvarIntervalMatchLive);
+    }
+    return GetConVarFloat(g_hCvarIntervalWarmup);
 }
 
-void StartTimer()
-{
-	if (!g_cvEnable.BoolValue)
-	{
-		if (g_hTimer != null)
-		{
-			KillTimer(g_hTimer);
-			g_hTimer = null;
-		}
-		return;
-	}
-	
-	float interval = g_cvInterval.FloatValue;
-	if (interval < 1.0)
-	{
-		interval = 1.0;
-	}
-	
-	if (g_hTimer != null && interval == g_fCurrentInterval)
-	{
-		return;
-	}
-	
-	if (g_hTimer != null)
-	{
-		KillTimer(g_hTimer);
-		g_hTimer = null;
-	}
-	
-	g_fCurrentInterval = interval;
-	g_hTimer = CreateTimer(g_fCurrentInterval, Timer_Advert, _, TIMER_REPEAT);
+RestartAdTimer() {
+    if (g_hTimer != INVALID_HANDLE) {
+        KillTimer(g_hTimer);
+        g_hTimer = INVALID_HANDLE;
+    }
+
+    new Float:flInterval = GetCurrentInterval();
+    if (flInterval < 1.0) {
+        flInterval = 1.0;
+    }
+
+    g_hTimer = CreateTimer(flInterval, Timer_DisplayAds, _, TIMER_REPEAT|TIMER_FLAG_NO_MAPCHANGE);
 }
 
-int GetRealClientCount()
-{
-	int count = 0;
-	for (int i = 1; i <= MaxClients; i++)
-	{
-		if (IsClientInGame(i) && !IsFakeClient(i))
-		{
-			count++;
-		}
-	}
-	return count;
+public Action:Command_ReloadAds(args) {
+    ParseAds();
+    RestartAdTimer();
+    PrintToServer("[Advertisements] Reloaded advertisement files.");
+    return Plugin_Handled;
 }
 
-public Action Timer_Advert(Handle hTimer, any data)
-{
-	CheckCaptainFightStatus();
-	if (g_bCaptainFightActive)
-	{
-		return Plugin_Continue;
-	}
+public Handler_DoNothing(Handle:menu, MenuAction:action, param1, param2) {}
 
-	if (GetRealClientCount() == 0)
-	{
-		return Plugin_Continue;
-	}
-	
-	PrintNextAdvert();
-	return Plugin_Continue;
+public Action:Timer_DisplayAds(Handle:timer) {
+    new bool:bLive = IsMatchLive();
+    if (bLive != g_bMatchLive) {
+        g_bMatchLive = bLive;
+        RestartAdTimer();
+        return Plugin_Stop;
+    }
+
+    new adType = g_bMatchLive ? AD_MATCH_LIVE : AD_WARMUP;
+    if (g_hAdvertisements[adType] == INVALID_HANDLE || g_iShowCountMax[adType] <= 0) {
+        return Plugin_Continue;
+    }
+
+    new Float:fMin;
+    new iCurrent = -1;
+    new Float:fNextShow;
+    new iShowCount;
+
+    KvRewind(g_hAdvertisements[adType]);
+    for (new bool:result = KvGotoFirstSubKey(g_hAdvertisements[adType]), i = 0; result; result = KvGotoNextKey(g_hAdvertisements[adType]), i++) {
+        fNextShow = KvGetFloat(g_hAdvertisements[adType], "nextshow");
+        if (iCurrent < 0 || fNextShow < fMin) {
+            fMin = fNextShow;
+            iCurrent = i;
+        }
+    }
+
+    if (iCurrent < 0) {
+        return Plugin_Continue;
+    }
+
+    KvRewind(g_hAdvertisements[adType]);
+    for (new bool:result = KvGotoFirstSubKey(g_hAdvertisements[adType]), i = 0; result && i < iCurrent; result = KvGotoNextKey(g_hAdvertisements[adType]), i++) {
+        // Skip to iCurrent
+    }
+
+    iShowCount = KvGetNum(g_hAdvertisements[adType], "showcount", 1);
+    if (iShowCount < 1) {
+        iShowCount = 1;
+    }
+    fNextShow = KvGetFloat(g_hAdvertisements[adType], "nextshow");
+    fNextShow += (g_iShowCountMax[adType] * 1.0) / iShowCount;
+    KvSetFloat(g_hAdvertisements[adType], "nextshow", fNextShow);
+
+    decl String:sBuffer[256], String:sFlags[16], String:sText[1024], String:sType[16];
+
+    KvGetString(g_hAdvertisements[adType], "type", sType, sizeof(sType), "S");
+    if (sType[0] == '\0') {
+        strcopy(sType, sizeof(sType), "S");
+    }
+
+    KvGetString(g_hAdvertisements[adType], "text", sText, sizeof(sText));
+    KvGetString(g_hAdvertisements[adType], "flags", sFlags, sizeof(sFlags), "none");
+
+    g_bAdmins = StrEqual(sFlags, "");
+    g_bFlags  = !StrEqual(sFlags, "none");
+    if (g_bFlags) {
+        FlagBitsToArray(ReadFlagString(sFlags), g_fFlagList, sizeof(g_fFlagList));
+    }
+
+    if (StrContains(sText, "{CURRENTMAP}") != -1) {
+        GetCurrentMap(sBuffer, sizeof(sBuffer));
+        ReplaceString(sText, sizeof(sText), "{CURRENTMAP}", sBuffer);
+    }
+
+    if (StrContains(sText, "{DATE}") != -1) {
+        FormatTime(sBuffer, sizeof(sBuffer), "%m/%d/%Y");
+        ReplaceString(sText, sizeof(sText), "{DATE}", sBuffer);
+    }
+
+    if (StrContains(sText, "{TICKRATE}") != -1) {
+        IntToString(g_iTickrate, sBuffer, sizeof(sBuffer));
+        ReplaceString(sText, sizeof(sText), "{TICKRATE}", sBuffer);
+    }
+
+    if (StrContains(sText, "{TIME}") != -1) {
+        FormatTime(sBuffer, sizeof(sBuffer), "%I:%M:%S%p");
+        ReplaceString(sText, sizeof(sText), "{TIME}", sBuffer);
+    }
+
+    if (StrContains(sText, "{TIME24}") != -1) {
+        FormatTime(sBuffer, sizeof(sBuffer), "%H:%M:%S");
+        ReplaceString(sText, sizeof(sText), "{TIME24}", sBuffer);
+    }
+
+    if (StrContains(sText, "{TIMELEFT}") != -1) {
+        Triggers_GetTimeLeft(sBuffer, sizeof(sBuffer));
+        ReplaceString(sText, sizeof(sText), "{TIMELEFT}", sBuffer);
+    }
+
+    if (StrContains(sText, "{NEXTMAP}") != -1) {
+        Triggers_GetNextMap(sBuffer, sizeof(sBuffer));
+        ReplaceString(sText, sizeof(sText), "{NEXTMAP}", sBuffer);
+    }
+
+    if (StrContains(sText, "\\n") != -1) {
+        ReplaceString(sText, sizeof(sText), "\\n", "\n");
+    }
+
+    // Convert {team} or {TEAM} to {teamcolor} for MoreColors compatibility
+    ReplaceString(sText, sizeof(sText), "{TEAM}", "{teamcolor}", false);
+    ReplaceString(sText, sizeof(sText), "{team}", "{teamcolor}", false);
+
+    // Dynamic ConVar placeholders: {BOOL:<cvar>}
+    new iStart = StrContains(sText, "{BOOL:");
+    while (iStart != -1) {
+        new iEnd = StrContains(sText[iStart + 6], "}");
+        if (iEnd != -1) {
+            decl String:sConVar[64], String:sName[64];
+            strcopy(sConVar, iEnd + 1, sText[iStart + 6]);
+            Format(sName, sizeof(sName), "{BOOL:%s}", sConVar);
+
+            new Handle:hConVar = FindConVar(sConVar);
+            if (hConVar != INVALID_HANDLE) {
+                ReplaceString(sText, sizeof(sText), sName, GetConVarBool(hConVar) ? CVAR_ENABLED : CVAR_DISABLED);
+            }
+        }
+
+        new iStart2 = StrContains(sText[iStart + 1], "{BOOL:") + iStart + 1;
+        if (iStart == iStart2) {
+            break;
+        } else {
+            iStart = iStart2;
+        }
+    }
+
+    // Dynamic ConVar placeholders: {<cvar>}
+    iStart = StrContains(sText, "{");
+    while (iStart != -1) {
+        new iEnd = StrContains(sText[iStart + 1], "}");
+        if (iEnd != -1) {
+            decl String:sConVar[64], String:sName[64];
+            strcopy(sConVar, iEnd + 1, sText[iStart + 1]);
+            Format(sName, sizeof(sName), "{%s}", sConVar);
+
+            new Handle:hConVar = FindConVar(sConVar);
+            if (hConVar != INVALID_HANDLE) {
+                GetConVarString(hConVar, sBuffer, sizeof(sBuffer));
+                ReplaceString(sText, sizeof(sText), sName, sBuffer);
+            }
+        }
+
+        new iStart2 = StrContains(sText[iStart + 1], "{") + iStart + 1;
+        if (iStart == iStart2) {
+            break;
+        } else {
+            iStart = iStart2;
+        }
+    }
+
+    // 1. Say / Chat (S)
+    if (StrContains(sType, "S") != -1) {
+        for (new i = 1; i <= MaxClients; i++) {
+            if (CanShowToClient(i)) {
+                PrintClientModChat(i, sText);
+            }
+        }
+    }
+
+    // 2. Dialog (T)
+    if (StrContains(sType, "T") != -1) {
+        decl String:sTextTmp[1024], String:sColor[16];
+        strcopy(sTextTmp, sizeof(sTextTmp), sText);
+        new iColor = -1;
+        new iPos = BreakString(sTextTmp, sColor, sizeof(sColor));
+
+        for (new i = 0; i < sizeof(g_sTColors); i++) {
+            if (StrEqual(sColor, g_sTColors[i])) {
+                iColor = i;
+                break;
+            }
+        }
+
+        if (iColor == -1) {
+            iPos   = 0;
+            iColor = 0;
+        }
+
+        new Handle:hKv = CreateKeyValues("Stuff", "title", sTextTmp[iPos]);
+        KvSetColor(hKv, "color", g_iTColors[iColor][0], g_iTColors[iColor][1], g_iTColors[iColor][2], 255);
+        KvSetNum(hKv,   "level", 1);
+        KvSetNum(hKv,   "time",  10);
+
+        for (new i = 1; i <= MaxClients; i++) {
+            if (CanShowToClient(i)) {
+                CreateDialog(i, hKv, DialogType_Msg);
+            }
+        }
+
+        CloseHandle(hKv);
+    }
+
+    // 3. Center (C), Hint (H), Panel (M)
+    if (StrContains(sType, "C") != -1 || StrContains(sType, "H") != -1 || StrContains(sType, "M") != -1) {
+        decl String:sPlain[1024];
+        strcopy(sPlain, sizeof(sPlain), sText);
+        CRemoveTags(sPlain, sizeof(sPlain));
+
+        if (StrContains(sType, "C") != -1) {
+            for (new i = 1; i <= MaxClients; i++) {
+                if (CanShowToClient(i)) {
+                    PrintCenterText(i, "%s", sPlain);
+
+                    if (g_hCenterAd[i] != INVALID_HANDLE) {
+                        KillTimer(g_hCenterAd[i]);
+                        g_hCenterAd[i] = INVALID_HANDLE;
+                    }
+
+                    new Handle:hPack;
+                    g_hCenterAd[i] = CreateDataTimer(1.0, Timer_CenterAd, hPack, TIMER_FLAG_NO_MAPCHANGE|TIMER_REPEAT);
+                    WritePackCell(hPack, i);
+                    WritePackCell(hPack, 0);
+                    WritePackString(hPack, sPlain);
+                }
+            }
+        }
+
+        if (StrContains(sType, "H") != -1) {
+            for (new i = 1; i <= MaxClients; i++) {
+                if (CanShowToClient(i)) {
+                    PrintHintText(i, "%s", sPlain);
+                }
+            }
+        }
+
+        if (StrContains(sType, "M") != -1) {
+            new Handle:hPl = CreatePanel();
+            DrawPanelText(hPl, sPlain);
+            DrawPanelText(hPl, " ");
+            DrawPanelItem(hPl, "Exit");
+
+            for (new i = 1; i <= MaxClients; i++) {
+                if (CanShowToClient(i)) {
+                    SendPanelToClient(hPl, i, Handler_DoNothing, 10);
+                }
+            }
+
+            CloseHandle(hPl);
+        }
+    }
+
+    return Plugin_Continue;
 }
 
-void PrintNextAdvert()
-{
-	CheckCaptainFightStatus();
-	if (!g_cvEnable.BoolValue || g_bCaptainFightActive)
-	{
-		return;
-	}
-	
-	ArrayList list = g_bIsMatchLive ? g_alAdsMatch : g_alAdsWarmup;
-	
-	if (list.Length == 0)
-	{
-		list = g_bIsMatchLive ? g_alAdsWarmup : g_alAdsMatch;
-	}
-	
-	if (list.Length == 0)
-	{
-		return;
-	}
-	
-	int index;
-	if (g_bIsMatchLive && g_alAdsMatch.Length > 0)
-	{
-		if (g_iCurrentAdMatch >= g_alAdsMatch.Length)
-		{
-			g_iCurrentAdMatch = 0;
-		}
-		index = g_iCurrentAdMatch++;
-	}
-	else
-	{
-		if (g_iCurrentAdWarmup >= g_alAdsWarmup.Length)
-		{
-			g_iCurrentAdWarmup = 0;
-		}
-		index = g_iCurrentAdWarmup++;
-	}
-	
-	char szBuffer[1024];
-	list.GetString(index, szBuffer, sizeof(szBuffer));
-	PrintAd(szBuffer);
+stock PrintClientModChat(client, const String:message[]) {
+    decl String:sBuffer[1024];
+    strcopy(sBuffer, sizeof(sBuffer), message);
+
+    decl String:sLines[16][256];
+    new count = ExplodeString(sBuffer, "\n", sLines, sizeof(sLines), sizeof(sLines[]));
+
+    for (new i = 0; i < count; i++) {
+        TrimString(sLines[i]);
+        if (sLines[i][0] != '\0') {
+            CPrintToChatEx(client, client, "%s", sLines[i]);
+        }
+    }
 }
 
-void PrintAd(const char[] text)
-{
-	char szBuffer[1024];
-	strcopy(szBuffer, sizeof(szBuffer), text);
-	ReplaceString(szBuffer, sizeof(szBuffer), "\r", "");
-	ReplaceString(szBuffer, sizeof(szBuffer), "\\n", "\n");
-	
-	char szLines[16][256];
-	int iNumLines = ExplodeString(szBuffer, "\n", szLines, sizeof(szLines), sizeof(szLines[]));
-	
-	for (int i = 0; i < iNumLines; i++)
-	{
-		TrimString(szLines[i]);
-		if (szLines[i][0] != '\0')
-		{
-			g_alPrintQueue.PushString(szLines[i]);
-		}
-	}
-	
-	if (g_alPrintQueue.Length > 0 && g_hPrintTimer == null)
-	{
-		ProcessPrintQueue();
-		if (g_alPrintQueue.Length > 0)
-		{
-			g_hPrintTimer = CreateTimer(0.35, Timer_PrintQueue, _, TIMER_REPEAT);
-		}
-	}
+public Action:Timer_CenterAd(Handle:timer, Handle:pack) {
+    decl String:sText[256];
+    ResetPack(pack);
+    new iClient = ReadPackCell(pack);
+    new iCount  = ReadPackCell(pack);
+    ReadPackString(pack, sText, sizeof(sText));
+
+    if (IsClientInGame(iClient) && iCount < 4) {
+        PrintCenterText(iClient, "%s", sText);
+        ResetPack(pack);
+        WritePackCell(pack, iClient);
+        WritePackCell(pack, iCount + 1);
+        WritePackString(pack, sText);
+        return Plugin_Continue;
+    }
+
+    g_hCenterAd[iClient] = INVALID_HANDLE;
+    return Plugin_Stop;
 }
 
-void ProcessPrintQueue()
-{
-	if (g_alPrintQueue.Length == 0)
-	{
-		return;
-	}
-	
-	char szLine[256];
-	g_alPrintQueue.GetString(0, szLine, sizeof(szLine));
-	g_alPrintQueue.Erase(0);
-	
-	for (int i = 1; i <= MaxClients; i++)
-	{
-		if (IsClientInGame(i) && !IsFakeClient(i))
-		{
-			CPrintToChatEx(i, i, "%s", szLine);
-		}
-	}
+ParseAds() {
+    ParseAdFile(AD_WARMUP, "configs/warmod_manager/advert_warmup.txt");
+    ParseAdFile(AD_MATCH_LIVE, "configs/warmod_manager/advert_match_live.txt");
 }
 
-public Action Timer_PrintQueue(Handle timer, any data)
-{
-	CheckCaptainFightStatus();
-	if (g_bCaptainFightActive)
-	{
-		g_alPrintQueue.Clear();
-		g_hPrintTimer = null;
-		return Plugin_Stop;
-	}
+ParseAdFile(adType, const String:relativePath[]) {
+    g_iShowCountMax[adType] = 0;
 
-	if (g_alPrintQueue.Length == 0)
-	{
-		g_hPrintTimer = null;
-		return Plugin_Stop;
-	}
-	
-	ProcessPrintQueue();
-	
-	if (g_alPrintQueue.Length == 0)
-	{
-		g_hPrintTimer = null;
-		return Plugin_Stop;
-	}
-	
-	return Plugin_Continue;
+    if (g_hAdvertisements[adType] != INVALID_HANDLE) {
+        CloseHandle(g_hAdvertisements[adType]);
+        g_hAdvertisements[adType] = INVALID_HANDLE;
+    }
+
+    decl String:sPath[PLATFORM_MAX_PATH];
+    BuildPath(Path_SM, sPath, sizeof(sPath), "%s", relativePath);
+
+    if (!FileExists(sPath)) {
+        LogError("[Advertisements] File not found: %s", sPath);
+        return;
+    }
+
+    new Handle:kv = CreateKeyValues("Advertisements");
+    if (!FileToKeyValues(kv, sPath)) {
+        CloseHandle(kv);
+        LogError("[Advertisements] Could not parse KeyValues from file: %s", sPath);
+        return;
+    }
+
+    g_hAdvertisements[adType] = kv;
+
+    new Handle:hWeights   = CreateArray();
+    new Handle:hCounts    = CreateArray();
+    new Handle:hCountsTmp = CreateArray();
+
+    KvRewind(kv);
+    for (new bool:result = KvGotoFirstSubKey(kv); result; result = KvGotoNextKey(kv)) {
+        new iShowCount = KvGetNum(kv, "showcount", 1);
+        if (iShowCount < 1) {
+            iShowCount = 1;
+            KvSetNum(kv, "showcount", 1);
+        }
+        g_iShowCountMax[adType] += iShowCount;
+
+        new index = FindValueInArray(hWeights, iShowCount);
+        if (index == -1) {
+            PushArrayCell(hWeights, iShowCount);
+            PushArrayCell(hCounts, 1);
+            PushArrayCell(hCountsTmp, 0);
+        } else {
+            SetArrayCell(hCounts, index, GetArrayCell(hCounts, index) + 1);
+        }
+    }
+
+    if (g_iShowCountMax[adType] > 0) {
+        KvRewind(kv);
+        for (new bool:result = KvGotoFirstSubKey(kv); result; result = KvGotoNextKey(kv)) {
+            new iShowCount = KvGetNum(kv, "showcount", 1);
+            if (iShowCount < 1) {
+                iShowCount = 1;
+            }
+
+            new index = FindValueInArray(hWeights, iShowCount);
+            new iCountTmp = GetArrayCell(hCountsTmp, index);
+            new iCount    = GetArrayCell(hCounts, index);
+            new Float:fNextShow = iCountTmp * (g_iShowCountMax[adType] * 1.0 / (iShowCount * iCount));
+            SetArrayCell(hCountsTmp, index, iCountTmp + 1);
+            KvSetFloat(kv, "nextshow", fNextShow);
+        }
+    }
+
+    CloseHandle(hWeights);
+    CloseHandle(hCounts);
+    CloseHandle(hCountsTmp);
 }
 
-public void OnLiveOn3()
-{
-	g_bIsMatchLive = true;
-	g_iCurrentAdMatch = 0;
+bool:HasFlag(iClient, AdminFlag:fFlagList[AdminFlags_TOTAL]) {
+    new iFlags = GetUserFlagBits(iClient);
+    if (iFlags & ADMFLAG_ROOT) {
+        return true;
+    }
+
+    for (new i = 0; i < sizeof(fFlagList); i++) {
+        if (iFlags & FlagToBit(fFlagList[i])) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
-public void Warmod_OnLiveStarting()
-{
-	g_bIsMatchLive = true;
-	g_iCurrentAdMatch = 0;
-}
+bool:CanShowToClient(client) {
+    if (client < 1 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client)) {
+        return false;
+    }
 
-public void OnEndMatch()
-{
-	g_bIsMatchLive = false;
-	g_iCurrentAdWarmup = 0;
-}
+    // Only allow ClientMod clients
+    if (!CM_IsClientModUser(client, true)) {
+        return false;
+    }
 
-public void OnResetMatch()
-{
-	g_bIsMatchLive = false;
-	g_iCurrentAdWarmup = 0;
-}
+    if (g_bAdmins && !(GetUserFlagBits(client) & (ADMFLAG_GENERIC | ADMFLAG_ROOT))) {
+        return false;
+    }
 
-public void OnResetHalf()
-{
-	g_bIsMatchLive = false;
-}
+    if (g_bFlags && !HasFlag(client, g_fFlagList)) {
+        return false;
+    }
 
-public void Warmod_OnWarmup()
-{
-	g_bIsMatchLive = false;
-	g_iCurrentAdWarmup = 0;
-}
-
-public void Warmod_OnLaunchWarmup()
-{
-	g_bIsMatchLive = false;
-	g_iCurrentAdWarmup = 0;
-}
-
-public void Warmod_OnMatchCancelled()
-{
-	g_bIsMatchLive = false;
-	g_iCurrentAdWarmup = 0;
+    return true;
 }
